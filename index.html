@@ -160,6 +160,14 @@
       opacity: 0; transition: opacity .4s;
     }
     .world-stage.live .world-hint { opacity: 1; }
+    .world-tint { position: absolute; top: 12px; left: 12px; display: none; }
+    .world-tint button {
+      font: inherit; font-size: 13px; letter-spacing: 1px; padding: 6px 12px; cursor: pointer;
+      background: #000c; color: var(--accent); border: 2px solid var(--accent);
+    }
+    .world-tint button + button { border-left: 0; }
+    .world-tint button[aria-pressed="true"] { background: var(--accent); color: #000; }
+    .world-stage.live .world-tint { display: flex; }
     .world-c {
       position: absolute; top: 12px; right: 12px; display: none;
       width: 40px; height: 40px; font: inherit; font-size: 18px;
@@ -194,9 +202,9 @@
     <a class="studio" href="#top">Shrigbort Studios</a>
     <ul>
       <li><a href="#game">The game</a></li>
+      <li><a href="#world">World</a></li>
       <li><a href="#play">Play log</a></li>
       <li><a href="#features">Features</a></li>
-      <li><a href="#world">World</a></li>
       <li><a href="#press">Press kit</a></li>
     </ul>
   </nav>
@@ -227,6 +235,31 @@
           "The hungry porcelain-masked ghoul stops. She lowers whatever edge she had raised, takes a step back, and issues a thin, puzzled sound that slowly softens until it is almost a whimper."
           <cite>From a playtest log, after a crushing persuade roll.</cite>
         </blockquote>
+      </div>
+    </section>
+
+    <section id="world">
+      <div class="wrap">
+        <p class="kicker">The world</p>
+        <h2>A real world for every playthrough.</h2>
+        <p class="lede">Start a new game and it generates a world of its own: coastlines, rivers and mountains, regions with their own names, peoples and faiths, and weather that moves across them on the wind. No two are alike. Below is a small piece of one, drawn live by the game's own 3D viewer, with snow falling on <em>the Crystal Vein Highlands</em>.</p>
+        <figure class="world-view">
+          <div class="world-stage" id="world-stage">
+            <video id="world-video" muted loop playsinline preload="none"
+                   aria-label="Slow orbit over generated voxel hills, with snow falling on the highlands.">
+              <source src="/assets/world.mp4" type="video/mp4">
+            </video>
+            <canvas id="world-canvas" tabindex="0"
+                    aria-label="Live 3D map from the game's world viewer: generated hills with snow falling on the highlands. Drag to orbit."></canvas>
+            <div class="world-tint" role="group" aria-label="Map colour">
+              <button type="button" data-tinted="false" aria-pressed="true">Full color</button>
+              <button type="button" data-tinted="true" aria-pressed="false">Tinted</button>
+            </div>
+            <p class="world-hint" id="world-hint">Drag to orbit · right-drag to pan · click, then scroll to zoom · C to snap back</p>
+            <button class="world-c" id="world-c" type="button" title="C: snap back to the resting view, as in the game">C</button>
+          </div>
+          <figcaption id="world-caption">Rendered in-engine, not mocked up. Captured from the game's world viewer.</figcaption>
+        </figure>
       </div>
     </section>
 
@@ -326,26 +359,6 @@
       </div>
     </section>
 
-    <section id="world">
-      <div class="wrap">
-        <p class="kicker">The world</p>
-        <h2>Every region has its own sky.</h2>
-        <p class="lede">A world from the game's own map generator, drawn by its own 3D viewer. Fog rolls in over <em>the Ironcap Inlets</em> while snow falls on <em>the Crystal Vein Highlands</em>. Weather drifts region to region on the wind and thins out at the borders, so you can see where a storm ends.</p>
-        <figure class="world-view">
-          <div class="world-stage" id="world-stage">
-            <video id="world-video" muted loop playsinline preload="none" poster="/assets/world-poster.jpg"
-                   aria-label="Slow orbit over generated voxel hills: fog over the coast on the left, snow falling on the highlands on the right, a region border line between them.">
-              <source src="/assets/world.mp4" type="video/mp4">
-            </video>
-            <canvas id="world-canvas" tabindex="0"
-                    aria-label="Live 3D map from the game's world viewer: generated hills with fog over the coast and snow on the highlands. Drag to orbit."></canvas>
-            <p class="world-hint" id="world-hint">Drag to orbit · right-drag to pan · click, then scroll to zoom · C to snap back</p>
-            <button class="world-c" id="world-c" type="button" title="C: snap back to the resting view, as in the game">C</button>
-          </div>
-          <figcaption id="world-caption">Rendered in-engine, not mocked up. Captured from the game's world viewer.</figcaption>
-        </figure>
-      </div>
-    </section>
 
     <section id="press">
       <div class="wrap">
@@ -448,10 +461,23 @@
       liveObserver.disconnect();
       try {
         const { startWorld } = await import("/world.js");
+        // Full colour unless this browser picked tinted before.
+        let tinted = false;
+        try { tinted = localStorage.getItem("world.tinted") === "1"; } catch { /* default */ }
         await startWorld(document.getElementById("world-canvas"), {
-          onReady({ pressC }) {
+          tinted,
+          onReady({ pressC, setTinted }) {
             stage.classList.add("live");
             document.getElementById("world-c").addEventListener("click", pressC);
+            const tintButtons = [...stage.querySelectorAll(".world-tint button")];
+            const showTint = (on) => tintButtons.forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.tinted === "true") === on)));
+            showTint(tinted);
+            tintButtons.forEach((b) => b.addEventListener("click", () => {
+              const on = b.dataset.tinted === "true";
+              setTinted(on);
+              showTint(on);
+              try { localStorage.setItem("world.tinted", on ? "1" : "0"); } catch { /* not kept */ }
+            }));
             document.getElementById("world-caption").textContent =
               "Live: the game's own world viewer, running in your browser on a small piece of a generated world.";
             if (matchMedia("(pointer: coarse)").matches) {
@@ -461,7 +487,9 @@
         });
       } catch (error) {
         console.warn("live world viewer unavailable, playing the video:", error);
-        document.getElementById("world-video").play().catch(() => {});
+        const video = document.getElementById("world-video");
+        video.poster = "/assets/world-poster.jpg";
+        video.play().catch(() => {});
       }
     }, { rootMargin: "400px" });
     liveObserver.observe(stage);

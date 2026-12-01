@@ -23,8 +23,10 @@ import { createWeatherLayer } from "./game/viewer/weather-layer.js";
 import { tealFilter, TEAL_STRENGTH } from "./game/viewer/terrain/terrain.glsl.js";
 import { daylightTint } from "./game/viewer/local/daylight.js";
 
-// The game's teal look lights the map as at this hour (main.js TEAL_HOUR).
+// The game's teal look lights the map as at this hour (main.js TEAL_HOUR);
+// in full colour, noon, where the game's daylight tint is exactly neutral.
 const TEAL_HOUR = 20.75;
+const DAY_HOUR = 12;
 const FPS = 30;
 const ORBIT = 0.05;          // radians a second while nobody is touching it
 const IDLE_MS = 5000;        // how long after a touch the orbit resumes
@@ -65,17 +67,23 @@ async function buildWindow(map, bytes) {
   };
 }
 
-export async function startWorld(canvas, { base = "/game/world", onReady } = {}) {
+export async function startWorld(canvas, { base = "/game/world", tinted = false, onReady } = {}) {
   const { map, bytes } = await loadSnapshot(base);
   const gfx = createGfx(canvas, () => requestDraw());
-  tealFilter.value = TEAL_STRENGTH;
   const win = await buildWindow(map, bytes);
 
   const scene = createTerrainScene(
     createPaletteTexture(map.palette_names, map.palette, map.water_names, map.surfaces),
     map.palette.ocean, map.palette_names.indexOf("ocean"));
   scene.setWindow(win);
-  scene.setDaylight(daylightTint(TEAL_HOUR));
+  /* The game's teal filter switch (main.js attachTealToggle): the map washed
+     toward teal under its evening light, or its own colours at noon. */
+  function setTinted(on) {
+    tealFilter.value = on ? TEAL_STRENGTH : 0;
+    scene.setDaylight(daylightTint(on ? TEAL_HOUR : DAY_HOUR));
+    requestDraw();
+  }
+  setTinted(tinted);
   const borders = createBorderLines();
   borders.setWindow(win, regionBoundarySegments(win.region, win.level, win.width, win.height));
   const weather = createWeatherLayer();
@@ -231,5 +239,5 @@ export async function startWorld(canvas, { base = "/game/world", onReady } = {})
   }).observe(canvas);
 
   requestDraw();
-  onReady?.({ pressC });
+  onReady?.({ pressC, setTinted });
 }

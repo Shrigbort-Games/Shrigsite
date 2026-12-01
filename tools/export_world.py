@@ -72,6 +72,8 @@ def main():
     parser.add_argument("--step", type=int, default=2, help="world units per cell")
     parser.add_argument("--cells", type=int, default=768, help="cells a side (even)")
     parser.add_argument("--code-only", action="store_true", help="only re-copy the viewer code")
+    parser.add_argument("--without", nargs="*", default=["fog"],
+                        help="weather kinds to leave out of the snapshot (default: fog)")
     args = parser.parse_args()
 
     out = os.path.join(SITE, "game")
@@ -106,7 +108,8 @@ def main():
         # Where the piece sat in the full world, for the record; drawn at 0,0.
         "source_origin": [meta["origin_x"], meta["origin_y"]],
     }
-    snapshot["weather"] = {"regions": weather.get("regions") or []}
+    snapshot["weather"] = {"regions": [
+        None if (r and r.get("kind") in args.without) else r for r in weather.get("regions") or []]}
     with open(os.path.join(data, "map.json"), "w", encoding="utf-8") as handle:
         json.dump(snapshot, handle, separators=(",", ":"))
 
