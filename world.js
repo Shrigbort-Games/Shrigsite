@@ -10,7 +10,7 @@
 import { createGfx, BACKGROUND, pixelScaleFor } from "./game/viewer/core/gfx.js";
 import {
   createCamera, applyTo, snapToPixels, clampTarget, screenDeltaToWorld,
-  MIN_PITCH, MAX_PITCH,
+  MIN_PITCH, MAX_PITCH, REST_PITCH,
 } from "./game/viewer/core/camera.js";
 import { setFrameCallback, requestDraw } from "./game/viewer/core/frame.js";
 import { createTerrainScene } from "./game/viewer/terrain/terrain.scene.js";
@@ -102,7 +102,8 @@ export async function startWorld(canvas, { base = "/game/world", onReady } = {})
   const PITCH_RANGE = [deg(20), deg(70)];
   const reach = win.worldWidth / 2 - MARGIN;
   const footprint = (ppu) => Math.hypot(gfx.size.width / 2, gfx.size.height / (2 * Math.sin(camera.pitch))) / ppu;
-  const zoomLimits = () => [footprint(1) / (reach * 0.9), gfx.size.width / 60];
+  // Closest zoom: the game's RESTING_SPAN_MIN, a view 12 world units across.
+  const zoomLimits = () => [footprint(1) / (reach * 0.9), gfx.size.width / 12];
   function keepInside() {
     camera.pitch = Math.max(PITCH_RANGE[0], Math.min(PITCH_RANGE[1], camera.pitch));
     const [low, high] = zoomLimits();
@@ -120,13 +121,32 @@ export async function startWorld(canvas, { base = "/game/world", onReady } = {})
   let visible = true;
   let last = performance.now();
   let timer = 0;
-  const touched = () => { lastTouch = performance.now(); };
+  // After C the camera rests where C put it, as in the game, until the next drag.
+  let resting = false;
+  const touched = () => { lastTouch = performance.now(); resting = false; };
+
+  /* The game's C on the world map (main.js snapToPlayer(SNAP_SPAN) ->
+     restWorldCamera): level azimuth, the raised REST_PITCH, and a view
+     SNAP_SPAN world units across -- or the current one if it is already
+     closer than that. Centred on the middle of the piece, which stands in
+     for the player the site has none of. */
+  const SNAP_SPAN = 32;
+  function pressC() {
+    const span = Math.min(gfx.size.width / camera.pixelsPerWorldUnit, SNAP_SPAN);
+    camera.azimuth = Math.PI / 4;
+    camera.pitch = REST_PITCH;
+    camera.pixelsPerWorldUnit = gfx.size.width / span;
+    camera.targetX = win.worldWidth / 2;
+    camera.targetY = win.worldHeight / 2;
+    resting = true;
+    requestDraw();
+  }
 
   function frame(now) {
     clearTimeout(timer);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (now - lastTouch > IDLE_MS) camera.azimuth += ORBIT * dt;
+    if (!resting && now - lastTouch > IDLE_MS) camera.azimuth += ORBIT * dt;
     keepInside();
     clampTarget(camera, win.worldWidth, win.worldHeight);
 
@@ -198,11 +218,18 @@ export async function startWorld(canvas, { base = "/game/world", onReady } = {})
     camera.pixelsPerWorldUnit = Math.max(low, Math.min(high, camera.pixelsPerWorldUnit * factor));
   }
 
+  // C while the map is on screen, but never Ctrl/Cmd+C (copy) or typing.
+  addEventListener("keydown", (e) => {
+    if (e.code !== "KeyC" || e.ctrlKey || e.metaKey || e.altKey || !visible) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+    pressC();
+  });
+
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     if (visible) { last = performance.now(); requestDraw(); }
   }).observe(canvas);
 
   requestDraw();
-  onReady?.();
+  onReady?.({ pressC });
 }
