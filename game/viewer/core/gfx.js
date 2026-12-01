@@ -90,9 +90,12 @@ void main() {
    stored as sRGB too and encoded a second time by the hardware, so its
    storage is named plainly as RGBA8. The raw shaders (terrain, sea, borders)
    write their colours as they are either way. */
-function pictureTarget() {
+function pictureTarget(depth = true) {
   const target = new THREE.WebGLRenderTarget(1, 1, {
-    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: depth,
+    // A depth a pixel that a pass after the drawing can read (endFrame's
+    // `after`: the volumetric fog, viewer/volumetric-fog.js).
+    depthTexture: depth ? new THREE.DepthTexture(1, 1) : undefined,
   });
   target.isXRRenderTarget = true;
   target.texture.colorSpace = THREE.SRGBColorSpace;
@@ -132,13 +135,17 @@ export function createGfx(canvas, onResize) {
      draws at the display's own resolution, so the slide can be a fraction
      of a coarse pixel. */
   const picture = pictureTarget();
+  // What a pass after the drawing writes, the picture then read from it:
+  // made the first time one is asked for.
+  let afterPicture = null;
   const drawSize = { width: 1, height: 1 };
-  const present = presenter(picture);
+  const present = presenter();
 
   function sizePicture() {
     const width = Math.ceil(size.width * pixelScale) + 2;
     const height = Math.ceil(size.height * pixelScale) + 2;
     picture.setSize(width, height);
+    afterPicture?.setSize(width, height);
     drawSize.width = width / pixelScale;
     drawSize.height = height / pixelScale;
   }
@@ -167,9 +174,22 @@ export function createGfx(canvas, onResize) {
     renderer.clear();
   }
 
-  function endFrame(offsetX, offsetY, smooth) {
+  /* `after`, if given, is a pass over the finished picture before it is
+     shown: after(renderer, picture, into) draws into `into` from `picture`
+     (its colours and its depth texture), and `into` is shown instead. */
+  function endFrame(offsetX, offsetY, smooth, after = null) {
+    let shown = picture;
+    if (after) {
+      if (!afterPicture) {
+        afterPicture = pictureTarget(false);
+        afterPicture.setSize(picture.width, picture.height);
+      }
+      renderer.setRenderTarget(afterPicture);
+      after(renderer, picture, afterPicture);
+      shown = afterPicture;
+    }
     renderer.setRenderTarget(null);
-    present(renderer, {
+    present(renderer, shown, {
       canvasSize: size, scale: pixelScale, ratio: renderer.getPixelRatio(),
       offsetX, offsetY, smooth,
     });
@@ -191,13 +211,13 @@ export function createGfx(canvas, onResize) {
 /* One full-canvas quad drawn with PRESENT_FRAGMENT. The vertex shader
    ignores the camera, so any camera will do; both faces are kept because
    createGfx swaps the front face for the mirrored projection. */
-function presenter(picture) {
+function presenter() {
   const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: PRESENT_VERTEX,
     fragmentShader: PRESENT_FRAGMENT,
     uniforms: {
-      uPicture: { value: picture.texture },
+      uPicture: { value: null },
       uPictureSize: { value: new THREE.Vector2(1, 1) },
       uCanvasSize: { value: new THREE.Vector2(1, 1) },
       uOffset: { value: new THREE.Vector2(0, 0) },
@@ -214,8 +234,9 @@ function presenter(picture) {
   const scene = new THREE.Scene();
   scene.add(quad);
   const camera = new THREE.Camera();
-  return (renderer, { canvasSize, scale, ratio, offsetX, offsetY, smooth }) => {
+  return (renderer, picture, { canvasSize, scale, ratio, offsetX, offsetY, smooth }) => {
     const { uniforms } = material;
+    uniforms.uPicture.value = picture.texture;
     uniforms.uPictureSize.value.set(picture.width, picture.height);
     uniforms.uCanvasSize.value.set(canvasSize.width, canvasSize.height);
     uniforms.uOffset.value.set(offsetX, offsetY);

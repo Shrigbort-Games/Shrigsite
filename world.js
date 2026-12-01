@@ -1,12 +1,14 @@
 /* The World section: AOS2's own world viewer, live, over a small piece of a
-   generated world, with that world's weather.
+   generated world: its terrain, a city and the places around it, and that
+   world's weather.
 
    Everything under ./game/ is copied verbatim from AOS2 (tools/export_world.py):
-   the terrain scene, clouds, region borders, weather, the coarse-pixel
-   renderer and the camera maths. This file only does what the game's
-   main.js does for them, minus the server: load the snapshot, build the
-   scene, pose the camera, draw. Input is its own, so the mouse wheel only
-   zooms after a click and never steals the page's scroll. */
+   the terrain scene, clouds, region borders, weather, the POI models
+   (markers.js) and the pads they stand on, the coarse-pixel renderer and the
+   camera maths. This file only does what the game's main.js does for them,
+   minus the server: load the snapshot, build the scene, pose the camera,
+   draw. Input is its own, so the mouse wheel only zooms after a click and
+   never steals the page's scroll. */
 import { createGfx, BACKGROUND, pixelScaleFor } from "./game/viewer/core/gfx.js";
 import {
   createCamera, applyTo, snapToPixels, clampTarget, screenDeltaToWorld,
@@ -19,22 +21,52 @@ import { levelizeAsync } from "./game/viewer/terrain/levelize-client.js";
 import { levelsFor, heightPerLevel } from "./game/viewer/core/vertical-scale.js";
 import { createBorderLines } from "./game/viewer/terrain/border-lines.js";
 import { regionBoundarySegments } from "./game/viewer/terrain/borders.js";
+import { digPads } from "./game/viewer/terrain/pads.js";
+import { createMarkers, POI_WORLD_SPAN } from "./game/viewer/markers/markers.js";
 import { createWeatherLayer } from "./game/viewer/weather-layer.js";
 import { tealFilter, TEAL_STRENGTH } from "./game/viewer/terrain/terrain.glsl.js";
 import { daylightTint } from "./game/viewer/local/daylight.js";
+import { Vector3 } from "./game/vendor/three/three.module.min.js";
 
 // The game's teal look lights the map as at this hour (main.js TEAL_HOUR);
 // in full colour, noon, where the game's daylight tint is exactly neutral.
 const TEAL_HOUR = 20.75;
 const DAY_HOUR = 12;
 const FPS = 30;
-const ORBIT = 0.05;          // radians a second while nobody is touching it
-const IDLE_MS = 5000;        // how long after a touch the orbit resumes
+// The game's resting view (main.js restWorldCamera): level azimuth, the
+// raised REST_PITCH, RESTING_SPAN_DEFAULT world units across. C (SNAP_SPAN)
+// comes in closer.
+// The site opens wider than the game's 256 and turned, so the places
+// round the city are in frame with it; C is the game's pose exactly.
+const OPENING_SPAN = 720;
+const OPENING_AZIMUTH = 315;
+// World units the opening view looks past the city's middle: toward the
+// sanctuary and the passage north of it.
+const OPENING_SHIFT = [0, -100];
+const SNAP_SPAN = 32;
+// main.js POI_PAD_SPAN: a model plus a yard round it.
+const POI_PAD_SPAN = POI_WORLD_SPAN + 3;
 const deg = (d) => (d * Math.PI) / 180;
 
+/* markers.js asks the game server for each place's model; here they are
+   files beside the snapshot. Only that one URL is redirected. */
+function serveModelsFrom(base) {
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input?.url;
+    const match = url && /^\/api\/poi\/([^/]+)\/model$/.exec(url);
+    return realFetch(match ? `${base}/poi/${match[1]}.json` : input, init);
+  };
+}
+
 async function loadSnapshot(base) {
-  const [map, packed] = await Promise.all([
-    fetch(`${base}/map.json`).then((r) => { if (!r.ok) throw new Error(`map.json ${r.status}`); return r.json(); }),
+  const json = (name) => fetch(`${base}/${name}`).then((r) => {
+    if (!r.ok) throw new Error(`${name} ${r.status}`);
+    return r.json();
+  });
+  const [map, places, packed] = await Promise.all([
+    json("map.json"),
+    json("pois.json").catch(() => ({ pois: [] })),
     fetch(`${base}/terrain.bin.gz`).then((r) => { if (!r.ok) throw new Error(`terrain ${r.status}`); return r.arrayBuffer(); }),
   ]);
   // A host may already have undone the gzip in transit; only inflate real gzip.
@@ -43,7 +75,7 @@ async function loadSnapshot(base) {
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
     bytes = new Uint8Array(await new Response(stream).arrayBuffer());
   }
-  return { map, bytes };
+  return { map, pois: places.pois || [], bytes };
 }
 
 async function buildWindow(map, bytes) {
@@ -67,20 +99,44 @@ async function buildWindow(map, bytes) {
   };
 }
 
-export async function startWorld(canvas, { base = "/game/world", tinted = false, onReady } = {}) {
-  const { map, bytes } = await loadSnapshot(base);
+/* How the coarse picture reaches the screen. "game": exactly as the game
+   draws it, chunky pixels by nearest neighbour. "smooth": the same picture
+   enlarged smoothly, as the game's CRT window softens it. "fine": drawn at
+   the screen's own resolution, no coarse pixels at all. */
+function pictureScale(look, gfx, camera, win) {
+  if (look === "fine") return Math.min(2, window.devicePixelRatio || 1);
+  return pixelScaleFor(camera.pixelsPerWorldUnit * win.step, gfx.pixelScale);
+}
+
+export async function startWorld(canvas, { base = "/game/world", tinted = false, look = "fine", onReady } = {}) {
+  serveModelsFrom(base);
+  const { map, pois, bytes } = await loadSnapshot(base);
   const gfx = createGfx(canvas, () => requestDraw());
   const win = await buildWindow(map, bytes);
 
+  // The places, and the pads they stand on, dug before the terrain is built
+  // (main.js digPoiPads).
+  digPads(win, pois, win.waterLut, { span: POI_PAD_SPAN });
   const scene = createTerrainScene(
     createPaletteTexture(map.palette_names, map.palette, map.water_names, map.surfaces),
     map.palette.ocean, map.palette_names.indexOf("ocean"));
   scene.setWindow(win);
+
+  // markers.js reads the window, the places and the player from one state
+  // object; there is no player here, so theirs stands off the map, unseen.
+  const state = { window: win, pois, player: { x: -1e6, y: -1e6 } };
+  const camera = createCamera(...(map.focus || [win.worldWidth / 2, win.worldHeight / 2]));
+  const markers = createMarkers(state, camera);
+  markers.prefetchModels(pois);
+  markers.rebuildPois();
+
   /* The game's teal filter switch (main.js attachTealToggle): the map washed
      toward teal under its evening light, or its own colours at noon. */
   function setTinted(on) {
     tealFilter.value = on ? TEAL_STRENGTH : 0;
-    scene.setDaylight(daylightTint(on ? TEAL_HOUR : DAY_HOUR));
+    const tint = daylightTint(on ? TEAL_HOUR : DAY_HOUR);
+    scene.setDaylight(tint);
+    markers.setDaylight(tint);
     requestDraw();
   }
   setTinted(tinted);
@@ -95,12 +151,6 @@ export async function startWorld(canvas, { base = "/game/world", tinted = false,
     if (cx < 0 || cy < 0 || cx >= win.width || cy >= win.height) return 0;
     return win.level[cy * win.width + cx] * perLevel;
   };
-
-  // The view the capture used: low over the hills, fog on one side, snow on the other.
-  const camera = createCamera(win.worldWidth / 2, win.worldHeight / 2);
-  camera.azimuth = deg(30);
-  camera.pitch = deg(25);
-  camera.pixelsPerWorldUnit = gfx.size.width / 560;
 
   // This is a piece cut from a larger world, so its edge is a cliff the game
   // never shows there. Keep the ground in view inside it: the view's ground
@@ -125,55 +175,82 @@ export async function startWorld(canvas, { base = "/game/world", tinted = false,
     }
   }
 
-  let lastTouch = -Infinity;
-  let visible = true;
-  let last = performance.now();
-  let timer = 0;
-  // After C the camera rests where C put it, as in the game, until the next drag.
-  let resting = false;
-  const touched = () => { lastTouch = performance.now(); resting = false; };
-
-  /* The game's C on the world map (main.js snapToPlayer(SNAP_SPAN) ->
-     restWorldCamera): level azimuth, the raised REST_PITCH, and a view
-     SNAP_SPAN world units across -- or the current one if it is already
-     closer than that. Centred on the middle of the piece, which stands in
-     for the player the site has none of. */
-  const SNAP_SPAN = 32;
-  function pressC() {
-    const span = Math.min(gfx.size.width / camera.pixelsPerWorldUnit, SNAP_SPAN);
-    camera.azimuth = Math.PI / 4;
+  /* A pose of the game's, centred on the city (the site's stand-in for the
+     player): the resting view the game opens at, or C's closer one. */
+  const focus = map.focus || [win.worldWidth / 2, win.worldHeight / 2];
+  function rest(span, azimuth = Math.PI / 4) {
+    camera.azimuth = azimuth;
     camera.pitch = REST_PITCH;
     camera.pixelsPerWorldUnit = gfx.size.width / span;
-    camera.targetX = win.worldWidth / 2;
-    camera.targetY = win.worldHeight / 2;
-    resting = true;
+    [camera.targetX, camera.targetY] = focus;
     requestDraw();
   }
+  /* The game's C (main.js snapToPlayer(SNAP_SPAN) -> restWorldCamera): the
+     resting angle, SNAP_SPAN across or the current view if already closer. */
+  function pressC() {
+    rest(Math.min(gfx.size.width / camera.pixelsPerWorldUnit, SNAP_SPAN));
+  }
+  rest(OPENING_SPAN, deg(OPENING_AZIMUTH));
+  camera.targetX += OPENING_SHIFT[0];
+  camera.targetY += OPENING_SHIFT[1];
 
+  /* Each place's name over its model, the way the game's HUD tags stand on
+     the models (markers.poiAnchors). Plain HTML over the canvas. */
+  const tagLayer = document.createElement("div");
+  tagLayer.className = "world-tags";
+  canvas.parentElement.appendChild(tagLayer);
+  const tags = new Map(pois.filter((poi) => poi.name).map((poi) => {
+    const tag = document.createElement("span");
+    tag.className = poi.large ? "world-tag large" : "world-tag";
+    tag.textContent = poi.name;
+    tagLayer.appendChild(tag);
+    return [poi.uid, tag];
+  }));
+  const point = new Vector3();
+  function placeTags() {
+    const anchors = markers.poiAnchors();
+    const { width, height } = gfx.size;
+    for (const [uid, tag] of tags) {
+      const anchor = anchors.get(uid);
+      if (!anchor || (anchor.opacity ?? 1) < 0.5) { tag.hidden = true; continue; }
+      point.set(anchor.worldX, anchor.worldY, anchor.topZ).project(gfx.camera);
+      const x = (point.x + 1) / 2 * width, y = (1 - point.y) / 2 * height;
+      const off = x < 0 || y < 0 || x > width || y > height || point.z > 1;
+      tag.hidden = off;
+      if (!off) tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, calc(-100% - 6px))`;
+    }
+  }
+
+  let visible = true;
+  let timer = 0;
   function frame(now) {
     clearTimeout(timer);
-    const dt = Math.min(0.1, (now - last) / 1000);
-    last = now;
-    if (!resting && now - lastTouch > IDLE_MS) camera.azimuth += ORBIT * dt;
     keepInside();
     clampTarget(camera, win.worldWidth, win.worldHeight);
 
-    gfx.setPixelScale(pixelScaleFor(camera.pixelsPerWorldUnit * win.step, gfx.pixelScale));
+    gfx.setPixelScale(pictureScale(look, gfx, camera, win));
     gfx.renderer.setClearColor(BACKGROUND, 1);
     gfx.beginFrame();
     const [targetX, targetY, offsetX, offsetY] = snapToPixels(camera, 1 / gfx.pixelScale);
     applyTo({ ...camera, targetX, targetY }, gfx.camera, gfx.drawSize.width, gfx.drawSize.height);
     scene.setDetail(camera.pixelsPerWorldUnit * win.step * gfx.pixelScale);
+    // Every model stands on the copy of the ground being drawn (main.js).
+    markers.setGroundWindow?.(scene.drawnWindow?.());
     scene.render(gfx.renderer, gfx.camera);
     borders.render(gfx.renderer, gfx.camera, gfx.drawSize);
+    markers.update();
+    gfx.renderer.render(markers.scene, gfx.camera);
     weather.render({
       renderer: gfx.renderer, camera: gfx.camera, view: camera, drawSize: gfx.drawSize,
-      win, roofs: [], explored: null, heightAt, seconds: now / 1000, pixelScale: gfx.pixelScale,
+      win, roofs: markers.roofs, explored: null, heightAt, seconds: now / 1000, pixelScale: gfx.pixelScale,
     });
-    gfx.endFrame(offsetX, offsetY);
+    gfx.endFrame(offsetX, offsetY, look === "smooth");
     applyTo(camera, gfx.camera, gfx.size.width, gfx.size.height);
+    placeTags();
 
-    if (visible) timer = setTimeout(requestDraw, 1000 / FPS);
+    // Falling weather keeps the map drawing (main.js WEATHER_FPS); a still
+    // sky draws only when something asks.
+    if (visible && weather.active()) timer = setTimeout(requestDraw, 1000 / FPS);
   }
   setFrameCallback(frame);
 
@@ -188,7 +265,6 @@ export async function startWorld(canvas, { base = "/game/world", tinted = false,
     canvas.classList.add("engaged");
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey });
-    touched();
   });
   canvas.addEventListener("pointermove", (e) => {
     const p = pointers.get(e.pointerId);
@@ -209,7 +285,7 @@ export async function startWorld(canvas, { base = "/game/world", tinted = false,
         camera.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, camera.pitch + dy * 0.006));
       }
     }
-    touched();
+    requestDraw();
   });
   const release = (e) => { pointers.delete(e.pointerId); pinch = 0; };
   canvas.addEventListener("pointerup", release);
@@ -219,11 +295,11 @@ export async function startWorld(canvas, { base = "/game/world", tinted = false,
     if (!engaged) return;
     e.preventDefault();
     zoom(Math.exp(-e.deltaY * 0.0015));
-    touched();
   }, { passive: false });
   function zoom(factor) {
     const [low, high] = zoomLimits();
     camera.pixelsPerWorldUnit = Math.max(low, Math.min(high, camera.pixelsPerWorldUnit * factor));
+    requestDraw();
   }
 
   // C while the map is on screen, but never Ctrl/Cmd+C (copy) or typing.
@@ -235,9 +311,11 @@ export async function startWorld(canvas, { base = "/game/world", tinted = false,
 
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
-    if (visible) { last = performance.now(); requestDraw(); }
+    if (visible) requestDraw();
   }).observe(canvas);
 
+  // For checking the framing from a headless browser.
+  window.__world = { camera, markers, tags, focus, rest, requestDraw };
   requestDraw();
   onReady?.({ pressC, setTinted });
 }

@@ -37,7 +37,22 @@ function amountOf(particles) {
 /* One fall's mask over the window: {data, width, height} a byte a cell,
    and `span`, the world units it covers from the window's origin. */
 export function maskFor(win, regions, key, edge) {
-  const byCode = regions.map((particles) => (particles?.kind && fallKey(particles) === key ? amountOf(particles) : 0));
+  return valueMask(win, regions.map((particles) => (particles?.kind && fallKey(particles) === key ? amountOf(particles) : 0)), edge);
+}
+
+/* The sky's masks over the window (weather-sky.js): `shade`, each region's
+   `shade` as a byte, and `flash`, 255 where lightning strikes. */
+export function skyMasks(win, regions, edge) {
+  const byte = (value) => Math.round(255 * Math.max(0, Math.min(1, value || 0)));
+  return {
+    shade: valueMask(win, regions.map((sky) => byte(sky?.shade)), edge),
+    flash: valueMask(win, regions.map((sky) => (sky?.lightning > 0 ? 255 : 0)), edge),
+  };
+}
+
+/* A mask over the window from a byte for each region code, blurred across
+   `edge` world units: {data, width, height, span}. */
+function valueMask(win, byCode, edge) {
   const stride = Math.max(1, Math.ceil(Math.max(win.width, win.height) / MASK_CELLS));
   const width = Math.ceil(win.width / stride);
   const height = Math.ceil(win.height / stride);
@@ -57,6 +72,17 @@ export function maskFor(win, regions, key, edge) {
   }
   const span = [width * stride * win.step, height * stride * win.step];
   return { data: Uint8Array.from(values, (value) => Math.round(value)), width, height, span };
+}
+
+/* `values` (a `width` by `height` grid) blurred `radius` cells each way,
+   twice, as a new array. */
+export function smoothed(values, width, height, radius) {
+  const out = Float32Array.from(values);
+  for (let pass = 0; pass < 2; pass += 1) {
+    blurLines(out, width, height, radius, 1, width);
+    blurLines(out, height, width, radius, width, 1);
+  }
+  return out;
 }
 
 /* A box blur `radius` cells wide along every line of `values`: `lines`

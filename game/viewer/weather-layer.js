@@ -50,7 +50,8 @@
 import * as THREE from "../vendor/three/three.module.min.js";
 import { REST_PITCH, groundRadius } from "./core/camera.js";
 import { heightPerLevel } from "./core/vertical-scale.js";
-import { fallKey, fallsIn, levelsFor, maskFor, roofAround } from "./weather-mask.js";
+import { fallKey, fallsIn, levelsFor, maskFor, roofAround, skyMasks, smoothed } from "./weather-mask.js";
+import { CLOUD, CLOUD_DRIFT, flashAt, skyFragment } from "./weather-sky.js";
 
 // Drops on screen at intensity 1 zoomed in, the most in one tile, and the
 // most tiles drawn.
@@ -66,16 +67,31 @@ const LIFT = 0.5;
 // Pixels per world unit at which ON_SCREEN drops show; zoomed out further,
 // more of them, each smaller.
 const NEAR_ZOOM = 1.5;
-// World units: a rain streak's length, a flake's size, how fast each falls.
-const RAIN_LENGTH = 4;
-const RAIN_SPEED = 60;
-const SNOW_SIZE = 0.4;
-// Snow falls thinner than rain: this share of ON_SCREEN.
-const SNOW_SHARE = 0.8;
-const SNOW_SPEED = 4;
 // How far a drop moves sideways per unit it falls, in world x and y: the
 // wind, fixed to the world so the slant turns with the camera.
 const WIND = [0.22, 0.08];
+const ALONG_WIND = WIND.map((part) => part / Math.hypot(...WIND));
+// A flake's size, world units.
+const SNOW_SIZE = 0.4;
+/* Each kind of drop (a weather row's `particles`): how fast it falls and
+   how fast the wind carries it (world units a second), how high above the
+   ground it is (`sky`), its streak from head to tail (none for a flake),
+   its share of ON_SCREEN, how far a flake sways, whether drops come and go
+   (`blink`: a gust's streaks flicker in and out), and how opaque it is.
+   A gust blows along the ground and never falls. */
+const DROP_KINDS = {
+  rain: {
+    fall: 60, carry: WIND.map((part) => part * 60), sky: SKY, tail: [-WIND[0] * 4, -WIND[1] * 4, 4],
+    share: 1, sway: 0, blink: 0, alpha: 0.75,
+  },
+  snow: {
+    fall: 4, carry: WIND.map((part) => part * 4), sky: SKY, tail: null, share: 0.8, sway: 0.8, blink: 0, alpha: 0.9,
+  },
+  gust: {
+    fall: 0, carry: ALONG_WIND.map((part) => part * 45), sky: 6, tail: [-ALONG_WIND[0] * 7, -ALONG_WIND[1] * 7, 0],
+    share: 0.35, sway: 0, blink: 1, alpha: 0.6,
+  },
+};
 // The streak length, CSS pixels, at which ON_SCREEN streaks are drawn.
 const STREAK_PIXELS = 20;
 // The box reaches this far past the view's own ground, so a drop is never
@@ -98,6 +114,10 @@ const FOG_STEPS = 5;
 // the zoom alone): the mesh reaches far enough for the lowest tilt.
 const FOG_SIDE = 385;
 const FOG_ACROSS = 80;
+// Volumetric fog (volumetric-fog.js): its ceiling, world units above the
+// ground smoothed over FOG_TOP_BLUR world units each way.
+const FOG_CEILING = 6;
+const FOG_TOP_BLUR = 48;
 // How far toward the camera the fog is drawn: world units, and as a share
 // of the spacing between its corners.
 const FOG_NUDGE = [2, 0.75];
@@ -129,6 +149,7 @@ uniform float uTileSize;  // a tile's side, world units
 uniform vec3 uFall;       // how far the wind has carried a drop (x, y; wrapped into a tile) and how far it has fallen (wrapped into uSky)
 uniform float uSky;
 uniform vec2 uSway;       // the sway's phase now, and how far it reaches
+uniform float uBlink;     // 1 where drops come and go with the sway's phase
 uniform vec3 uTail;       // from a streak's head to its tail
 uniform sampler2D uLevels;
 uniform vec4 uLevelBox;
@@ -140,7 +161,8 @@ ${MASK_GLSL}
 void main() {
   float sway = sin(uSway.x + aSeed.w) * uSway.y;
   vec2 head = aTile + mod(aSeed.xy * uTileSize + uFall.xy + vec2(sway, 0.0), uTileSize);
-  if (aDraw.x >= amountAt(head)) {
+  float pulse = mix(1.0, 0.5 + 0.5 * sin(uSway.x * 2.0 + aSeed.w), uBlink);
+  if (aDraw.x >= amountAt(head) * pulse) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     return;
@@ -243,19 +265,20 @@ function towardCamera(view) {
   return [Math.cos(view.azimuth) * shear, Math.sin(view.azimuth) * shear];
 }
 
-/* How long a drop looks on screen, in CSS pixels. */
-function dropPixels(snowing, view) {
+/* How long a drop of `kind` looks on screen, in CSS pixels: a flake its
+   size, a streak its length, foreshortened as the camera looks down on a fall. */
+function dropPixels(kind, view) {
+  if (!kind.tail) return SNOW_SIZE * view.pixelsPerWorldUnit;
   const pitch = Number.isFinite(view.pitch) ? view.pitch : Math.PI / 4;
-  const along = snowing ? SNOW_SIZE
-    : RAIN_LENGTH * Math.max(Math.cos(pitch), Math.hypot(WIND[0], WIND[1]));
-  return along * view.pixelsPerWorldUnit;
+  const [x, y, z] = kind.tail;
+  return Math.max(z * Math.cos(pitch), Math.hypot(x, y)) * view.pixelsPerWorldUnit;
 }
 
 /* Fewer streaks the longer each looks, so zoomed in the rain stays rain
    rather than a curtain: ON_SCREEN of them are STREAK_PIXELS long. */
-function streakShare(snowing, view) {
-  if (snowing) return 1;
-  return Math.max(0.1, Math.min(1, STREAK_PIXELS / Math.max(1, dropPixels(false, view))));
+function streakShare(kind, view) {
+  if (!kind.tail) return 1;
+  return Math.max(0.1, Math.min(1, STREAK_PIXELS / Math.max(1, dropPixels(kind, view))));
 }
 
 // `value` wrapped into [0, span).
@@ -285,14 +308,14 @@ function tileFor(view, drawSize) {
    on screen at REST_PITCH and NEAR_ZOOM (more zoomed in, as many on screen),
    the same at every tilt, and at most as many as cover MOST_COVER of the
    picture. */
-function countFor({ view, drawSize, pixelScale }, tile, snowing) {
+function countFor({ view, drawSize, pixelScale }, tile, kind) {
   const pitch = Number.isFinite(view.pitch) ? view.pitch : Math.PI / 4;
   const across = drawSize.width / view.pixelsPerWorldUnit;
   const deep = drawSize.height / view.pixelsPerWorldUnit;
   const out = Math.max(1, (NEAR_ZOOM / view.pixelsPerWorldUnit) ** 2);
-  const wanted = ON_SCREEN * (snowing ? SNOW_SHARE : 1) * streakShare(snowing, view) * out;
+  const wanted = ON_SCREEN * kind.share * streakShare(kind, view) * out;
   const perUnit = wanted * Math.sin(REST_PITCH) / (across * deep);
-  const dot = snowing ? flakePixels(view, pixelScale) ** 2 : Math.max(1, dropPixels(false, view) * pixelScale);
+  const dot = kind.tail ? Math.max(1, dropPixels(kind, view) * pixelScale) : flakePixels(view, pixelScale) ** 2;
   const most = (MOST_COVER * drawSize.width * drawSize.height * pixelScale * pixelScale) / dot;
   const seen = (across * deep) / Math.max(Math.sin(pitch), 1e-3);
   return Math.min(MOST_IN_TILE, Math.round(Math.min(perUnit, most / seen) * tile * tile));
@@ -346,7 +369,21 @@ function levelsTexture(win, roofs) {
   const levels = levelsFor(win, roofs, heightPerLevel(win));
   const texture = new THREE.DataTexture(levels.data, levels.width, levels.height, THREE.RedFormat, THREE.FloatType);
   texture.needsUpdate = true;
-  return { texture, box: [win.originX, win.originY, ...levels.span], perLevel: heightPerLevel(win) };
+  return { texture, box: [win.originX, win.originY, ...levels.span], perLevel: heightPerLevel(win), levels };
+}
+
+/* The volumetric fog's ceiling, in levels like `levels`: the ground (and
+   roofs) smoothed, so valleys fill and ridges stand out, FOG_CEILING above. */
+function fogTopTexture(levels) {
+  if (!levels.levels) return { texture: levels.texture, box: levels.box, shared: true };
+  const { data, width, height, span } = levels.levels;
+  const radius = Math.max(1, Math.round(FOG_TOP_BLUR / (span[0] / width)));
+  const top = smoothed(data, width, height, radius);
+  const lift = FOG_CEILING / (levels.perLevel || 1);
+  for (let index = 0; index < top.length; index += 1) top[index] += lift;
+  const texture = new THREE.DataTexture(top, width, height, THREE.RedFormat, THREE.FloatType);
+  texture.needsUpdate = true;
+  return { texture, box: levels.box };
 }
 
 /* The mask a fall is drawn through, as a texture over the window: where
@@ -369,9 +406,12 @@ function maskTexture(win, regions, here, key) {
   return { texture, box: [0, 0, 1, 1] };
 }
 
-/* Rain or snow: a streak a drop, or a flake, placed on the GPU. */
-function createDrops(snowing, levels) {
-  const seeds = seedsFor(!snowing);
+/* Rain, snow or gusts (DROP_KINDS): a streak a drop, or a flake, placed on
+   the GPU. */
+function createDrops(name, levels) {
+  const kind = DROP_KINDS[name] || DROP_KINDS.rain;
+  const streaks = Boolean(kind.tail);
+  const seeds = seedsFor(streaks);
   // One copy of the drops a tile.
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.setAttribute("aSeed", seeds.aSeed);
@@ -383,29 +423,35 @@ function createDrops(snowing, levels) {
   geometry.setAttribute("aTile", tiles);
   const dropMaterial = material(DROP_VERTEX, DROP_FRAGMENT, {
     uSize: { value: 1 }, uTileSize: { value: 1 }, uFall: { value: new THREE.Vector3() }, uSky: { value: SKY },
-    uSway: { value: new THREE.Vector2() }, uTail: { value: new THREE.Vector3() },
-    uLevels: { value: levels.texture }, uLevelBox: { value: new THREE.Vector4(...levels.box) },
+    uSway: { value: new THREE.Vector2() }, uTail: { value: new THREE.Vector3(...(kind.tail || [0, 0, 0])) },
+    uBlink: { value: kind.blink }, uLevels: { value: levels.texture }, uLevelBox: { value: new THREE.Vector4(...levels.box) },
     uPerLevel: { value: levels.perLevel },
   });
   // On the ground as drawn: hills in front hide the drops behind them.
   dropMaterial.depthTest = true;
-  const mesh = snowing ? new THREE.Points(geometry, dropMaterial) : new THREE.LineSegments(geometry, dropMaterial);
-  return { mesh, snowing, tiles };
+  dropMaterial.uniforms.uSky.value = kind.sky;
+  const mesh = streaks ? new THREE.LineSegments(geometry, dropMaterial) : new THREE.Points(geometry, dropMaterial);
+  return { mesh, kind, tiles };
 }
 
-/* Fog: a mesh laid on the ground, its heights set as the view moves. */
-function createFog() {
+/* A mesh laid on the ground, its heights set as the view moves: the fog
+   sheet (FOG_FRAGMENT) or the sky's shadows and lightning (weather-sky.js). */
+function createGroundSheet(fragmentShader = FOG_FRAGMENT, uniforms = {}) {
   const corners = new Float32Array(FOG_SIDE ** 2 * 3);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(corners, 3));
   geometry.setIndex(gridIndex(FOG_SIDE - 1));
-  const fogMaterial = material(FOG_VERTEX, FOG_FRAGMENT, {
-    uDrift: { value: new THREE.Vector2() }, uPatch: { value: FOG_PATCH }, uNudge: { value: 0 },
+  const sheetMaterial = material(FOG_VERTEX, fragmentShader, {
+    uDrift: { value: new THREE.Vector2() }, uPatch: { value: FOG_PATCH }, uNudge: { value: 0 }, ...uniforms,
   });
-  fogMaterial.side = THREE.DoubleSide;
-  // On the ground as drawn: hills in front hide the fog behind them.
-  fogMaterial.depthTest = true;
-  return { mesh: new THREE.Mesh(geometry, fogMaterial), corners, laid: null };
+  sheetMaterial.side = THREE.DoubleSide;
+  // On the ground as drawn: hills in front hide what lies behind them.
+  sheetMaterial.depthTest = true;
+  return { mesh: new THREE.Mesh(geometry, sheetMaterial), corners, laid: null };
+}
+
+function createFog() {
+  return createGroundSheet();
 }
 
 /* The mesh's corners from (left, top), each on the ground. Laid again only
@@ -429,7 +475,14 @@ function layFog(fog, left, top, spacing, { heightAt, win, roofs }) {
   fog.mesh.geometry.attributes.position.needsUpdate = true;
 }
 
-function drawFog(fog, { view, drawSize, groundZ, seconds, heightAt, win, roofs }) {
+function drawFog(fog, frame) {
+  layGround(fog, frame);
+  fog.mesh.material.uniforms.uDrift.value.set(ALONG_WIND[0] * FOG_DRIFT * frame.seconds,
+    ALONG_WIND[1] * FOG_DRIFT * frame.seconds);
+}
+
+/* A ground sheet laid over the view's ground. */
+function layGround(fog, { view, drawSize, groundZ, heightAt, win, roofs }) {
   const [towardX, towardY] = towardCamera(view);
   // A power of two world units apart, from the zoom alone: neither the
   // tilt nor the ground under the camera changes it.
@@ -445,9 +498,6 @@ function drawFog(fog, { view, drawSize, groundZ, seconds, heightAt, win, roofs }
   const top = Math.floor((view.targetY + half * towardY - across) / spacing) * spacing;
   layFog(fog, left, top, spacing, { heightAt, win, roofs });
   fog.mesh.material.uniforms.uNudge.value = FOG_NUDGE[0] + FOG_NUDGE[1] * spacing;
-  const windSpeed = Math.hypot(...WIND);
-  fog.mesh.material.uniforms.uDrift.value.set(WIND[0] * FOG_DRIFT * seconds / windSpeed,
-    WIND[1] * FOG_DRIFT * seconds / windSpeed);
 }
 
 /* The tiles covering the view's ground, by their corners: ground at height
@@ -457,9 +507,10 @@ function drawFog(fog, { view, drawSize, groundZ, seconds, heightAt, win, roofs }
 function layTiles(drops, { view, reach, groundZ }, tile) {
   const [towardX, towardY] = towardCamera(view);
   const half = groundZ / 2;
-  const wide = reach + (half + SKY) * Math.hypot(towardX, towardY);
-  const centreX = view.targetX + (half + SKY / 2) * towardX;
-  const centreY = view.targetY + (half + SKY / 2) * towardY;
+  const { sky } = drops.kind;
+  const wide = reach + (half + sky) * Math.hypot(towardX, towardY);
+  const centreX = view.targetX + (half + sky / 2) * towardX;
+  const centreY = view.targetY + (half + sky / 2) * towardY;
   const [fromX, toX] = [Math.floor((centreX - wide) / tile), Math.floor((centreX + wide) / tile)];
   const [fromY, toY] = [Math.floor((centreY - wide) / tile), Math.floor((centreY + wide) / tile)];
   const corners = drops.tiles.array;
@@ -478,39 +529,39 @@ function layTiles(drops, { view, reach, groundZ }, tile) {
 /* Where the drops are this frame: which tiles, and how far they have fallen. */
 function placeDrops(drops, frame) {
   const { view, drawSize, seconds, pixelScale } = frame;
-  const { snowing } = drops;
+  const { kind } = drops;
   const { uniforms } = drops.mesh.material;
   const tile = tileFor(view, drawSize);
   drops.mesh.geometry.instanceCount = layTiles(drops, frame, tile);
   uniforms.uTileSize.value = tile;
   // Wrapped here, in doubles, so the shader's floats never grow with the time.
-  const fallen = seconds * (snowing ? SNOW_SPEED : RAIN_SPEED);
-  uniforms.uFall.value.set(wrap(fallen * WIND[0], tile), wrap(fallen * WIND[1], tile), wrap(fallen, SKY));
-  uniforms.uSway.value.set(wrap(seconds * 1.5, Math.PI * 2), snowing ? 0.8 : 0);
-  // The streak's tail, up and back along the way it came.
-  uniforms.uTail.value.set(-WIND[0] * RAIN_LENGTH, -WIND[1] * RAIN_LENGTH, RAIN_LENGTH);
-  uniforms.uAlpha.value = snowing ? 0.9 : 0.75;
+  uniforms.uFall.value.set(wrap(seconds * kind.carry[0], tile), wrap(seconds * kind.carry[1], tile),
+    wrap(seconds * kind.fall, kind.sky));
+  uniforms.uSway.value.set(wrap(seconds * 1.5, Math.PI * 2), kind.sway);
+  uniforms.uAlpha.value = kind.alpha;
   uniforms.uSize.value = flakePixels(view, pixelScale);
   // The map's height scale can be changed while it is open.
   if (frame.win?.level) uniforms.uPerLevel.value = heightPerLevel(frame.win);
-  const count = countFor(frame, tile, snowing);
-  drops.mesh.geometry.setDrawRange(0, snowing ? count : count * 2);
+  const count = countFor(frame, tile, kind);
+  drops.mesh.geometry.setDrawRange(0, kind.tail ? count * 2 : count);
 }
 
 /* One way of drawing weather, over every region that has it. */
 function createFall({ key, kind, color }, mask, levels) {
   const fogging = kind === "fog";
-  const part = fogging ? createFog() : createDrops(kind === "snow", levels);
+  const part = fogging ? createFog() : createDrops(kind, levels);
   part.mesh.frustumCulled = false;
   const { uniforms } = part.mesh.material;
   setColor(uniforms.uColor, color);
   uniforms.uMask.value = mask.texture;
   uniforms.uMaskBox.value.set(...mask.box);
   return {
-    key, fogging, part, mesh: part.mesh,
+    key, fogging, part, mesh: part.mesh, mask, color: uniforms.uColor.value,
     draw(frame) {
       if (fogging) {
-        drawFog(part, frame);
+        // With volumetric fog on, a pass after the drawing fogs the map instead.
+        part.mesh.visible = !frame.volumetric;
+        if (!frame.volumetric) drawFog(part, frame);
         return;
       }
       placeDrops(part, frame);
@@ -519,6 +570,54 @@ function createFall({ key, kind, color }, mask, levels) {
       part.mesh.geometry.dispose();
       part.mesh.material.dispose();
       mask.texture.dispose();
+    },
+  };
+}
+
+/* A mask ({data, width, height}) as a texture, smoothly sampled. */
+function byteTexture(mask) {
+  const texture = new THREE.DataTexture(mask.data, mask.width, mask.height, THREE.RedFormat, THREE.UnsignedByteType);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  // Rows of one byte: not a multiple of four wide in general.
+  texture.unpackAlignment = 1;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/* The sky's cloud shadows and lightning (weather-sky.js) over every region
+   whose weather has them, or null with none. `regions` as the server sends
+   them; with none (a map from before regions), the weather here everywhere. */
+function createSky(win, regions, here) {
+  const skies = regions.length ? regions : [here];
+  if (!skies.some((each) => each?.shade > 0 || each?.lightning > 0)) return null;
+  const everywhere = { width: 1, height: 1, step: 1, originX: 0, originY: 0, region: new Uint8Array(1) };
+  const ground = regions.length && win ? win : everywhere;
+  const masks = skyMasks(ground, skies, EDGE);
+  const shade = byteTexture(masks.shade);
+  const flash = byteTexture(masks.flash);
+  const sheet = createGroundSheet(skyFragment(MASK_GLSL), {
+    uCloud: { value: CLOUD }, uFlashMask: { value: flash }, uFlash: { value: 0 },
+  });
+  const { uniforms } = sheet.mesh.material;
+  uniforms.uMask.value = shade;
+  uniforms.uMaskBox.value.set(ground.originX, ground.originY, ...masks.shade.span);
+  sheet.mesh.frustumCulled = false;
+  // Under the drops and the fog: the shadow falls on the ground.
+  sheet.mesh.renderOrder = -1;
+  const rate = Math.max(...skies.map((each) => each?.lightning || 0));
+  return {
+    mesh: sheet.mesh,
+    draw(frame) {
+      layGround(sheet, frame);
+      uniforms.uDrift.value.set(ALONG_WIND[0] * CLOUD_DRIFT * frame.seconds, ALONG_WIND[1] * CLOUD_DRIFT * frame.seconds);
+      uniforms.uFlash.value = flashAt(frame.seconds, rate);
+    },
+    dispose() {
+      sheet.mesh.geometry.dispose();
+      sheet.mesh.material.dispose();
+      shade.dispose();
+      flash.dispose();
     },
   };
 }
@@ -550,6 +649,8 @@ export function createWeatherLayer() {
   const scene = new THREE.Scene();
   let sky = { here: null, regions: [] };
   let falls = [];
+  // The sky's shadows and lightning (createSky), or null.
+  let shadow = null;
   let levels = null;
   // Where weather may show, and what it was made from: [win, keys, size].
   let seen = null;
@@ -564,26 +665,39 @@ export function createWeatherLayer() {
       seen = seenTexture(win, explored);
       seenFor = key;
     }
-    for (const fall of falls) {
-      const { uniforms } = fall.mesh.material;
+    for (const part of parts()) {
+      const { uniforms } = part.mesh.material;
       uniforms.uSeen.value = seen.texture;
       uniforms.uSeenBox.value.set(...seen.box);
     }
   }
   // What the falls were built from, so they are built again only on a change.
   let builtFor = null;
+  // Volumetric fog (the map setting) and its ceiling, made with the falls.
+  let volumetric = false;
+  let fogTop = null;
 
-  function build(win, roofs) {
-    for (const fall of falls) {
-      scene.remove(fall.mesh);
-      fall.dispose();
+  // Everything drawn: the falls and the sky's shadows.
+  const parts = () => (shadow ? [...falls, shadow] : falls);
+
+  function clear() {
+    for (const part of parts()) {
+      scene.remove(part.mesh);
+      part.dispose();
     }
     levels?.texture.dispose();
+    if (!fogTop?.shared) fogTop?.texture.dispose();
+  }
+
+  function build(win, roofs) {
+    clear();
     levels = levelsTexture(win, roofs);
+    fogTop = fogTopTexture(levels);
     const regions = win && sky.regions.length ? sky.regions : [];
     const kinds = regions.length ? fallsIn(regions) : fallsIn([sky.here]);
     falls = kinds.map((kind) => createFall(kind, maskTexture(win, regions, sky.here, kind.key), levels));
-    for (const fall of falls) scene.add(fall.mesh);
+    shadow = createSky(win, regions, sky.here);
+    for (const part of parts()) scene.add(part.mesh);
   }
 
   return {
@@ -591,15 +705,32 @@ export function createWeatherLayer() {
        player stands and `regions`, each region's by its code on the map's
        region plane; null indoors. */
     set(weather) {
-      const next = { here: weather?.particles?.kind ? weather.particles : null, regions: weather?.regions || [] };
+      const next = { here: weather?.particles || null, regions: weather?.regions || [] };
       if (JSON.stringify(next) === JSON.stringify(sky)) return;
       sky = next;
       builtFor = null;
     },
 
+    /* Volumetric fog on (true) or the fog sheet (false). */
+    setVolumetric(on) {
+      volumetric = Boolean(on);
+    },
+
+    /* What the volumetric fog pass needs this frame (volumetric-fog.js), or
+       null with it off or no fog anywhere: drawn after render(). */
+    fogVolume() {
+      const fall = volumetric ? falls.find((each) => each.fogging) : null;
+      if (!fall || !seen) return null;
+      const windSpeed = Math.hypot(...WIND);
+      return {
+        color: fall.color, most: 1, wind: WIND.map((part) => (part / windSpeed) * FOG_DRIFT),
+        mask: fall.mask, seen, top: fogTop, perLevel: levels.perLevel,
+      };
+    },
+
     /* Whether anything is drawn: the frame loop keeps drawing while so. */
     active() {
-      return Boolean(sky.here) || sky.regions.some((particles) => particles?.kind);
+      return Boolean(sky.here) || sky.regions.some(Boolean);
     },
 
     /* Drawn into the picture after the markers. `view` is camera.js's
@@ -614,11 +745,13 @@ export function createWeatherLayer() {
         build(win, roofs);
         builtFor = [win, roofs];
       }
-      if (!falls.length) return;
+      if (!falls.length && !shadow) return;
       showOnly(win, explored);
       const groundZ = heightAt(view.targetX, view.targetY);
       const reach = reachFor(view, drawSize);
-      for (const fall of falls) fall.draw({ view, drawSize, win, roofs, reach, groundZ, seconds, heightAt, pixelScale });
+      const frame = { view, drawSize, win, roofs, reach, groundZ, seconds, heightAt, pixelScale, volumetric };
+      shadow?.draw(frame);
+      for (const fall of falls) fall.draw(frame);
       renderer.render(scene, camera);
     },
   };

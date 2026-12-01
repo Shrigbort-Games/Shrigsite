@@ -22,6 +22,7 @@ import gzip
 import json
 import os
 import shutil
+import urllib.parse
 import urllib.request
 
 SITE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +37,7 @@ VIEWER_FILES = [
     "viewer/core/gfx.js",
     "viewer/core/vertical-scale.js",
     "viewer/local/daylight.js",
+    "viewer/markers/markers.js",
     "viewer/terrain/blocks.js",
     "viewer/terrain/border-lines.js",
     "viewer/terrain/borders.js",
@@ -44,11 +46,13 @@ VIEWER_FILES = [
     "viewer/terrain/levelize.js",
     "viewer/terrain/levelize.worker.js",
     "viewer/terrain/lod.js",
+    "viewer/terrain/pads.js",
     "viewer/terrain/terrain.glsl.js",
     "viewer/terrain/terrain.scene.js",
     "viewer/terrain/textures.js",
     "viewer/weather-layer.js",
     "viewer/weather-mask.js",
+    "viewer/weather-sky.js",
 ]
 
 # What world.js reads from /api/world/map; the rest is game-only.
@@ -67,13 +71,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--server", default="http://127.0.0.1:5199")
     parser.add_argument("--aos2", default=os.path.join(os.path.dirname(SITE), "AOS2"))
-    parser.add_argument("--cx", type=int, default=3860, help="world x at the piece's centre")
-    parser.add_argument("--cy", type=int, default=3830, help="world y at the piece's centre")
+    parser.add_argument("--cx", type=int, default=4150, help="world x at the piece's centre (default: around Zourbylais)")
+    parser.add_argument("--cy", type=int, default=3430, help="world y at the piece's centre")
     parser.add_argument("--step", type=int, default=2, help="world units per cell")
     parser.add_argument("--cells", type=int, default=768, help="cells a side (even)")
     parser.add_argument("--code-only", action="store_true", help="only re-copy the viewer code")
     parser.add_argument("--without", nargs="*", default=["fog"],
                         help="weather kinds to leave out of the snapshot (default: fog)")
+    parser.add_argument("--keep-weather", action="store_true",
+                        help="keep the weather already in game/world/map.json instead of the world's current sky")
     args = parser.parse_args()
 
     out = os.path.join(SITE, "game")
@@ -108,10 +114,63 @@ def main():
         # Where the piece sat in the full world, for the record; drawn at 0,0.
         "source_origin": [meta["origin_x"], meta["origin_y"]],
     }
-    snapshot["weather"] = {"regions": [
+    old_weather = None
+    if args.keep_weather:
+        try:
+            with open(os.path.join(data, "map.json"), encoding="utf-8") as handle:
+                old_weather = json.load(handle).get("weather")
+        except (OSError, ValueError):
+            pass
+    snapshot["weather"] = old_weather or {"regions": [
         None if (r and r.get("kind") in args.without) else r for r in weather.get("regions") or []]}
     with open(os.path.join(data, "map.json"), "w", encoding="utf-8") as handle:
         json.dump(snapshot, handle, separators=(",", ":"))
+
+    # The places on the piece and their models, moved to the piece's origin.
+    # A model keeps only what the map draws from: a large place's column grid
+    # (markers.js buildHeightfieldGeometry) or a small one's voxels.
+    body, _ = get(f"{args.server}/api/pois")
+    ox, oy = meta["origin_x"], meta["origin_y"]
+    span_x, span_y = meta["width"] * meta["step"], meta["height"] * meta["step"]
+    poi_dir = os.path.join(data, "poi")
+    shutil.rmtree(poi_dir, ignore_errors=True)
+    os.makedirs(poi_dir)
+    pois = []
+    for poi in json.loads(body).get("pois") or []:
+        x, y = poi["world_x"] - ox, poi["world_y"] - oy
+        # Only places the player has found: the game draws the rest as a bare
+        # "?" pillar, and only with its labels switched on.
+        if not (0 <= x < span_x and 0 <= y < span_y) or poi.get("seen") is False or not poi.get("has_model"):
+            continue
+        poi = {**poi, "world_x": x, "world_y": y}
+        poi.pop("shape", None)  # gates in world coordinates; only the player's entry uses them
+        if poi.get("has_model"):
+            model, _ = get(f"{args.server}/api/poi/{urllib.parse.quote(poi['uid'])}/model")
+            model = json.loads(model)
+            keep = ("kind", "columns", "palette") if model.get("kind") == "heightfield" else ("voxels",)
+            with open(os.path.join(poi_dir, f"{poi['uid']}.json"), "w", encoding="utf-8") as handle:
+                json.dump({k: model[k] for k in keep if k in model}, handle, separators=(",", ":"))
+        pois.append(poi)
+    # Where the view opens and C returns to: the middle of the largest place's
+    # columns (a city), standing in for the player the site has none of.
+    snapshot["focus"] = [span_x // 2, span_y // 2]
+    best = 0
+    for poi in pois:
+        path = os.path.join(poi_dir, f"{poi['uid']}.json")
+        if not poi.get("large") or not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            columns = json.load(handle).get("columns") or []
+        if len(columns) > best:
+            best = len(columns)
+            snapshot["focus"] = [round(poi["world_x"] + sum(c[0] for c in columns) / len(columns)),
+                                 round(poi["world_y"] + sum(c[1] for c in columns) / len(columns))]
+    with open(os.path.join(data, "map.json"), "w", encoding="utf-8") as handle:
+        json.dump(snapshot, handle, separators=(",", ":"))
+    with open(os.path.join(data, "pois.json"), "w", encoding="utf-8") as handle:
+        json.dump({"pois": pois}, handle, separators=(",", ":"))
+    print(f"{len(pois)} places on the piece, {sum(1 for p in pois if p.get('has_model'))} with models:",
+          ", ".join(p["name"] or "?" for p in pois if p.get("has_model")))
 
     size = os.path.getsize(os.path.join(data, "terrain.bin.gz"))
     print(f"wrote {meta['width']}x{meta['height']} cells at step {meta['step']} "

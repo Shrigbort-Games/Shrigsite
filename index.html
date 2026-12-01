@@ -168,6 +168,15 @@
     .world-tint button + button { border-left: 0; }
     .world-tint button[aria-pressed="true"] { background: var(--accent); color: #000; }
     .world-stage.live .world-tint { display: flex; }
+    .world-tags { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+    .world-tint, .world-c, .world-hint { z-index: 2; }
+    .world-tag {
+      position: absolute; left: 0; top: 0; white-space: nowrap;
+      padding: 2px 7px; font-size: 12px; letter-spacing: 1px;
+      background: #000c; color: var(--accent); border: 1px solid var(--line);
+    }
+    .world-tag.large { font-size: 14px; color: var(--warn); border-color: var(--warn); }
+    .world-tag[hidden] { display: none; }
     .world-c {
       position: absolute; top: 12px; right: 12px; display: none;
       width: 40px; height: 40px; font: inherit; font-size: 18px;
@@ -176,7 +185,10 @@
     .world-c:hover, .world-c:focus-visible { background: var(--accent); color: #000; outline: none; }
     .world-stage.live .world-c { display: block; }
     .world-stage.live:has(canvas.engaged) .world-hint { opacity: 0; }
-    @media (max-width: 640px) { .world-stage { aspect-ratio: 4 / 3; } .world-hint { display: none; } }
+    @media (max-width: 640px) {
+      .world-stage { aspect-ratio: 4 / 3; } .world-hint { display: none; }
+      .world-tag { font-size: 10px; padding: 1px 4px; } .world-tag.large { font-size: 11px; }
+    }
 
     /* press */
     .press-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 32px; }
@@ -242,7 +254,7 @@
       <div class="wrap">
         <p class="kicker">The world</p>
         <h2>A real world for every playthrough.</h2>
-        <p class="lede">Start a new game and it generates a world of its own: coastlines, rivers and mountains, regions with their own names, peoples and faiths, and weather that moves across them on the wind. No two are alike. Below is a small piece of one, drawn live by the game's own 3D viewer, with snow falling on <em>the Crystal Vein Highlands</em>.</p>
+        <p class="lede">Start a new game and it generates a world of its own: coastlines, rivers and mountains, regions with their own names, peoples and faiths, and weather that moves across them on the wind. No two are alike. Below is a small piece of one around the city of <em>Zourbylais</em>, drawn live by the game's own 3D viewer, with snow falling on the Crystal Vein Highlands.</p>
         <figure class="world-view">
           <div class="world-stage" id="world-stage">
             <video id="world-video" muted loop playsinline preload="none"
@@ -250,7 +262,7 @@
               <source src="/assets/world.mp4" type="video/mp4">
             </video>
             <canvas id="world-canvas" tabindex="0"
-                    aria-label="Live 3D map from the game's world viewer: generated hills with snow falling on the highlands. Drag to orbit."></canvas>
+                    aria-label="Live 3D map from the game's world viewer: the city of Zourbylais and the places around it, with snow falling on the highlands. Drag to orbit."></canvas>
             <div class="world-tint" role="group" aria-label="Map colour">
               <button type="button" data-tinted="false" aria-pressed="true">Full color</button>
               <button type="button" data-tinted="true" aria-pressed="false">Tinted</button>
@@ -466,6 +478,7 @@
         try { tinted = localStorage.getItem("world.tinted") === "1"; } catch { /* default */ }
         await startWorld(document.getElementById("world-canvas"), {
           tinted,
+          look: new URLSearchParams(location.search).get("look") || undefined,
           onReady({ pressC, setTinted }) {
             stage.classList.add("live");
             document.getElementById("world-c").addEventListener("click", pressC);
