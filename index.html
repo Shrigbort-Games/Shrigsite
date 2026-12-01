@@ -144,12 +144,10 @@
     @media (max-width: 900px) { .features { grid-template-columns: 1fr 1fr; } }
     @media (max-width: 600px) { .features { grid-template-columns: 1fr; } }
 
-    /* screens */
-    .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 32px; }
     figure { margin: 0; border: 2px solid var(--line); background: var(--panel); }
-    figure img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
     figcaption { padding: 12px 14px; color: var(--muted); font-size: 14px; border-top: 2px solid var(--line); }
-    @media (max-width: 800px) { .shots { grid-template-columns: 1fr; } }
+    .world-view { margin-top: 32px; }
+    .world-view video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; image-rendering: pixelated; }
 
     /* press */
     .press-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 32px; }
@@ -177,7 +175,7 @@
       <li><a href="#game">The game</a></li>
       <li><a href="#play">Play log</a></li>
       <li><a href="#features">Features</a></li>
-      <li><a href="#screens">Screens</a></li>
+      <li><a href="#world">World</a></li>
       <li><a href="#press">Press kit</a></li>
     </ul>
   </nav>
@@ -221,7 +219,7 @@
           <div class="tabs" role="tablist">
             <button role="tab" aria-selected="true" aria-controls="log-ghoul" id="tab-ghoul">Talk it down</button>
             <button role="tab" aria-selected="false" aria-controls="log-doll" id="tab-doll">The rag doll</button>
-            <button role="tab" aria-selected="false" aria-controls="log-rope" id="tab-rope">A fair trade</button>
+            <button role="tab" aria-selected="false" aria-controls="log-lock" id="tab-lock">The locked door</button>
           </div>
 
           <div class="log" id="log-ghoul" role="tabpanel" aria-labelledby="tab-ghoul">
@@ -249,13 +247,17 @@
             <p class="gap">You drive the pin into the rag doll's chest; the cloth parts with a quick, sharp sound and a bead of dark liquid blooms on its stitched seam. Pain jumps through you like a current and lands somewhere far away.</p>
           </div>
 
-          <div class="log" id="log-rope" role="tabpanel" aria-labelledby="tab-rope" hidden>
-            <p class="you">I approach Mira Holt and ask her what she sells.</p>
-            <p>She looks up from her ledger, ink-stained fingers drumming against its cover. "I've got salt, rope, and lamp oil. Anything you need?" The handcart beside her creaks softly under the weight of supplies.</p>
-            <p class="you">Can you let me take a coil of rope now and I will pay you later?</p>
-            <p>"I'll need payment up front. It's the only way I can keep track of debts." The stark outline of the Iron Spires looms over the horizon behind her.</p>
-            <p class="you">I offer Mira Holt 5 units of salt for the coil of rope.</p>
-            <p>Mira Holt considers your offer, her ink-stained fingers poised on the ledger. "That sounds fair to me. Five units of salt for the rope, then." She gestures toward her handcart, where the coil lies ready for trade.</p>
+          <div class="log" id="log-lock" role="tabpanel" aria-labelledby="tab-lock" hidden>
+            <p class="you">i go into Fungus Cavern 2</p>
+            <p class="sys">The way into the Fungus Cavern 2 is locked. Ways through: unlock it with its key; pick the lock; force it open, loudly; open it with a power that opens ways, strong enough for its lock.</p>
+            <p class="you">/use tin wand on the door to Fungus Cavern 2</p>
+            <p class="sys">The way into Fungus Cavern 2 is too hard for the Tin Wand to open: it works on a way no harder than difficulty 14, and this one's is 16.</p>
+            <p class="you">/use silver wand on the door to Fungus Cavern 2</p>
+            <p class="fx">✦ The Silver Wand has 1 of 2 charges left.</p>
+            <p class="fx">✦ The way into Fungus Cavern 2 swings open, its lock undone, at the Silver Wand's call.</p>
+            <p class="gap">You touch the Silver Wand to the air toward the heavy door and the wand answers, low and bright; a note of old iron in it. The lock gives with a small, certain click and the wood shudders as the way swings open on its hinges.</p>
+            <p class="you">i go into Fungus Cavern 2</p>
+            <p>You duck under a low shelf of stone and the damp air closes around you like a wet cloak, pale fungus buzzing faintly against your shoulder as you step fully into the hollow.</p>
           </div>
 
           <div class="term-input" aria-hidden="true"><span>what do you do?</span><b>SEND</b></div>
@@ -271,7 +273,7 @@
           <div class="feature">
             <div class="glyph">&gt;_</div>
             <h3>Say anything</h3>
-            <p>No verb menu. Feint left and drive a shoulder into a knee, bargain in salt, carve ZORBLAX into a door. Your words are read once, turned into rules, and ruled on.</p>
+            <p>No verb menu. Feint left and drive a shoulder into a knee, turn your sword to glass, carve ZORBLAX into a door. Your words are read once, turned into rules, and ruled on.</p>
           </div>
           <div class="feature">
             <div class="glyph">⚂</div>
@@ -291,7 +293,7 @@
           <div class="feature">
             <div class="glyph">✦</div>
             <h3>Strange, working items</h3>
-            <p>Voodoo dolls, wands that open locks, a jug that pours a bucket, a scanner that reads health. Hundreds of item powers, all running on the same rules as everything else.</p>
+            <p>Voodoo dolls, wands that open locks, a jug that pours a bucket, a scanner that reads health. Every item power runs on the same rules as everything else.</p>
           </div>
           <div class="feature">
             <div class="glyph">⇢</div>
@@ -302,20 +304,18 @@
       </div>
     </section>
 
-    <section id="screens">
+    <section id="world">
       <div class="wrap">
-        <p class="kicker">Screens</p>
-        <h2>Green phosphor, all the way down.</h2>
-        <div class="shots">
-          <figure>
-            <img src="/assets/title.png" alt="Title screen: 'Age of Shrigbort 2' above a sea made of scrolling narrated text, with Continue, Start and Load buttons." width="1600" height="900" loading="lazy">
-            <figcaption>The title screen. The sea is your world's own narration.</figcaption>
-          </figure>
-          <figure>
-            <img src="/assets/storymap.png" alt="Story map for the world Ælfheim-7: two acts of linked story nodes, with the theme, treasure and adversary described in a side panel." width="1600" height="900" loading="lazy">
-            <figcaption>A generated story map: acts, arcs, an adversary called the Iron Wyrm.</figcaption>
-          </figure>
-        </div>
+        <p class="kicker">The world</p>
+        <h2>Every region has its own sky.</h2>
+        <p class="lede">A world from the game's own map generator, drawn by its own 3D viewer. Fog rolls in over <em>the Ironcap Inlets</em> while snow falls on <em>the Crystal Vein Highlands</em>. Weather drifts region to region on the wind and thins out at the borders, so you can see where a storm ends.</p>
+        <figure class="world-view">
+          <video autoplay muted loop playsinline preload="metadata" poster="/assets/world-poster.jpg"
+                 aria-label="Slow orbit over generated voxel hills: fog over the coast on the left, snow falling on the highlands on the right, a region border line between them.">
+            <source src="/assets/world.mp4" type="video/mp4">
+          </video>
+          <figcaption>Rendered in-engine, not mocked up. Captured from the game's world viewer.</figcaption>
+        </figure>
       </div>
     </section>
 
@@ -336,6 +336,8 @@
             <div class="downloads">
               <a class="btn" href="/assets/title.png" download>Title screen (PNG)</a>
               <a class="btn" href="/assets/storymap.png" download>Story map (PNG)</a>
+              <a class="btn" href="/assets/world-still.png" download>World render (PNG)</a>
+              <a class="btn" href="/assets/world.mp4" download>World flyover (MP4)</a>
             </div>
           </div>
           <div>
