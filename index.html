@@ -147,7 +147,21 @@
     figure { margin: 0; border: 2px solid var(--line); background: var(--panel); }
     figcaption { padding: 12px 14px; color: var(--muted); font-size: 14px; border-top: 2px solid var(--line); }
     .world-view { margin-top: 32px; }
-    .world-view video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; image-rendering: pixelated; }
+    .world-stage { position: relative; aspect-ratio: 16 / 9; background: #000; overflow: hidden; }
+    .world-stage video, .world-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .world-stage video { object-fit: cover; image-rendering: pixelated; }
+    .world-stage canvas { visibility: hidden; cursor: grab; touch-action: pan-y; outline: none; }
+    .world-stage canvas:active { cursor: grabbing; }
+    .world-stage.live canvas { visibility: visible; }
+    .world-stage.live video { display: none; }
+    .world-hint {
+      position: absolute; left: 12px; bottom: 12px; margin: 0; padding: 4px 10px;
+      background: #000c; color: var(--muted); font-size: 13px; pointer-events: none;
+      opacity: 0; transition: opacity .4s;
+    }
+    .world-stage.live .world-hint { opacity: 1; }
+    .world-stage.live:has(canvas.engaged) .world-hint { opacity: 0; }
+    @media (max-width: 640px) { .world-stage { aspect-ratio: 4 / 3; } .world-hint { display: none; } }
 
     /* press */
     .press-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 32px; }
@@ -311,11 +325,16 @@
         <h2>Every region has its own sky.</h2>
         <p class="lede">A world from the game's own map generator, drawn by its own 3D viewer. Fog rolls in over <em>the Ironcap Inlets</em> while snow falls on <em>the Crystal Vein Highlands</em>. Weather drifts region to region on the wind and thins out at the borders, so you can see where a storm ends.</p>
         <figure class="world-view">
-          <video autoplay muted loop playsinline preload="metadata" poster="/assets/world-poster.jpg"
-                 aria-label="Slow orbit over generated voxel hills: fog over the coast on the left, snow falling on the highlands on the right, a region border line between them.">
-            <source src="/assets/world.mp4" type="video/mp4">
-          </video>
-          <figcaption>Rendered in-engine, not mocked up. Captured from the game's world viewer.</figcaption>
+          <div class="world-stage" id="world-stage">
+            <video id="world-video" muted loop playsinline preload="none" poster="/assets/world-poster.jpg"
+                   aria-label="Slow orbit over generated voxel hills: fog over the coast on the left, snow falling on the highlands on the right, a region border line between them.">
+              <source src="/assets/world.mp4" type="video/mp4">
+            </video>
+            <canvas id="world-canvas" tabindex="0"
+                    aria-label="Live 3D map from the game's world viewer: generated hills with fog over the coast and snow on the highlands. Drag to orbit."></canvas>
+            <p class="world-hint" id="world-hint">Drag to orbit · right-drag to pan · click, then scroll to zoom</p>
+          </div>
+          <figcaption id="world-caption">Rendered in-engine, not mocked up. Captured from the game's world viewer.</figcaption>
         </figure>
       </div>
     </section>
@@ -412,6 +431,31 @@
     }));
 
     document.getElementById("year").textContent = new Date().getFullYear();
+
+    // The live world viewer: fetched only when its section comes near, and the
+    // video stays as the fallback if WebGL or the module fails.
+    const stage = document.getElementById("world-stage");
+    const liveObserver = new IntersectionObserver(async ([entry]) => {
+      if (!entry.isIntersecting) return;
+      liveObserver.disconnect();
+      try {
+        const { startWorld } = await import("/world.js");
+        await startWorld(document.getElementById("world-canvas"), {
+          onReady() {
+            stage.classList.add("live");
+            document.getElementById("world-caption").textContent =
+              "Live: the game's own world viewer, running in your browser on a small piece of a generated world.";
+            if (matchMedia("(pointer: coarse)").matches) {
+              document.getElementById("world-hint").textContent = "Swipe sideways to orbit · pinch to zoom";
+            }
+          },
+        });
+      } catch (error) {
+        console.warn("live world viewer unavailable, playing the video:", error);
+        document.getElementById("world-video").play().catch(() => {});
+      }
+    }, { rootMargin: "400px" });
+    liveObserver.observe(stage);
   </script>
 </body>
 </html>
