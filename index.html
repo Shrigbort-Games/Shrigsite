@@ -254,7 +254,7 @@
       <div class="wrap">
         <p class="kicker">The world</p>
         <h2>A real world for every playthrough.</h2>
-        <p class="lede">Start a new game and it generates a world of its own: coastlines, rivers and mountains, regions with their own names, peoples and faiths, and weather that moves across them on the wind. No two are alike. Below is a small piece of one around the city of <em>Zourbylais</em>, drawn live by the game's own 3D viewer, with snow falling on the Crystal Vein Highlands.</p>
+        <p class="lede">Start a new game and it generates a world of its own: coastlines, rivers and mountains, regions with their own names, peoples and faiths, and weather that moves across them on the wind. No two are alike. Below is a small piece of one around the city of <em>Zourbylais</em>, drawn live by the game's own 3D viewer, with a light fog drifting over the Crystal Vein Highlands.</p>
         <figure class="world-view">
           <div class="world-stage" id="world-stage">
             <video id="world-video" muted loop playsinline preload="none"
@@ -262,12 +262,12 @@
               <source src="/assets/world.mp4" type="video/mp4">
             </video>
             <canvas id="world-canvas" tabindex="0"
-                    aria-label="Live 3D map from the game's world viewer: the city of Zourbylais and the places around it, with snow falling on the highlands. Drag to orbit."></canvas>
+                    aria-label="Live 3D map from the game's world viewer: the city of Zourbylais and the places around it, with light fog over the highlands. Drag to pan, right-drag to rotate."></canvas>
             <div class="world-tint" role="group" aria-label="Map colour">
               <button type="button" data-tinted="false" aria-pressed="true">Full color</button>
               <button type="button" data-tinted="true" aria-pressed="false">Tinted</button>
             </div>
-            <p class="world-hint" id="world-hint">Drag to orbit · right-drag to pan · click, then scroll to zoom · C to snap back</p>
+            <p class="world-hint" id="world-hint">Drag to pan · right-drag to rotate · click, then scroll to zoom · C to snap back</p>
             <button class="world-c" id="world-c" type="button" title="C: snap back to the resting view, as in the game">C</button>
           </div>
           <figcaption id="world-caption">Rendered in-engine, not mocked up. Captured from the game's world viewer.</figcaption>

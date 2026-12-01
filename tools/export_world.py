@@ -34,6 +34,7 @@ VIEWER_FILES = [
     "vendor/three/three.module.min.js",
     "viewer/core/camera.js",
     "viewer/core/frame.js",
+    "viewer/core/input.js",
     "viewer/core/gfx.js",
     "viewer/core/vertical-scale.js",
     "viewer/local/daylight.js",
@@ -76,8 +77,11 @@ def main():
     parser.add_argument("--step", type=int, default=2, help="world units per cell")
     parser.add_argument("--cells", type=int, default=768, help="cells a side (even)")
     parser.add_argument("--code-only", action="store_true", help="only re-copy the viewer code")
-    parser.add_argument("--without", nargs="*", default=["fog"],
-                        help="weather kinds to leave out of the snapshot (default: fog)")
+    parser.add_argument("--without", nargs="*", default=[],
+                        help="weather kinds to leave out of the snapshot (default: none)")
+    parser.add_argument("--fog-scale", type=float, default=0.35,
+                        help="multiply each fog row's intensity by this, for a light haze "
+                             "(default: 0.35, which takes the game's 0.7 to about 0.25)")
     parser.add_argument("--keep-weather", action="store_true",
                         help="keep the weather already in game/world/map.json instead of the world's current sky")
     args = parser.parse_args()
@@ -121,8 +125,12 @@ def main():
                 old_weather = json.load(handle).get("weather")
         except (OSError, ValueError):
             pass
+    def lighten(row):
+        if row and row.get("kind") == "fog":
+            return {**row, "intensity": round((row.get("intensity") or 0.5) * args.fog_scale, 3)}
+        return row
     snapshot["weather"] = old_weather or {"regions": [
-        None if (r and r.get("kind") in args.without) else r for r in weather.get("regions") or []]}
+        None if (r and r.get("kind") in args.without) else lighten(r) for r in weather.get("regions") or []]}
     with open(os.path.join(data, "map.json"), "w", encoding="utf-8") as handle:
         json.dump(snapshot, handle, separators=(",", ":"))
 

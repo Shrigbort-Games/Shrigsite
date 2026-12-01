@@ -11,9 +11,10 @@
    never steals the page's scroll. */
 import { createGfx, BACKGROUND, pixelScaleFor } from "./game/viewer/core/gfx.js";
 import {
-  createCamera, applyTo, snapToPixels, clampTarget, screenDeltaToWorld,
-  MIN_PITCH, MAX_PITCH, REST_PITCH,
+  createCamera, applyTo, snapToPixels, clampTarget, centerOn, screenToWorld,
+  worldDeltaToScreen, zoomAbout, rotateAbout, REST_PITCH,
 } from "./game/viewer/core/camera.js";
+import { attachInput } from "./game/viewer/core/input.js";
 import { setFrameCallback, requestDraw } from "./game/viewer/core/frame.js";
 import { createTerrainScene } from "./game/viewer/terrain/terrain.scene.js";
 import { createPaletteTexture, biomeLuts } from "./game/viewer/terrain/textures.js";
@@ -176,18 +177,27 @@ export async function startWorld(canvas, { base = "/game/world", tinted = false,
   }
 
   /* A pose of the game's, centred on the city (the site's stand-in for the
-     player): the resting view the game opens at, or C's closer one. */
+     player): the resting view the game opens at, or C's closer one.
+     main.js snapToPlayer: pose first, then centre, because the height
+     correction is measured in pixels and depends on the zoom and pitch it is
+     applied at. centerOnPlayer puts the point the player is DRAWN at (their
+     height included) at screen centre, not the sea-level square under it;
+     here that point is the city's ground as drawn. */
   const focus = map.focus || [win.worldWidth / 2, win.worldHeight / 2];
   function rest(span, azimuth = Math.PI / 4) {
     camera.azimuth = azimuth;
     camera.pitch = REST_PITCH;
     camera.pixelsPerWorldUnit = gfx.size.width / span;
-    [camera.targetX, camera.targetY] = focus;
+    centerOn(camera, focus[0], focus[1], heightAt(focus[0], focus[1]));
     requestDraw();
   }
   /* The game's C (main.js snapToPlayer(SNAP_SPAN) -> restWorldCamera): the
      resting angle, SNAP_SPAN across or the current view if already closer. */
+  // What input.js reads and writes as main.js's state: a pan clears
+  // cameraOnPlayer, C sets it again. Nothing here walks, so no movement.
+  const inputState = { followPlayer: false, cameraOnPlayer: false, movementEnabled: false };
   function pressC() {
+    inputState.cameraOnPlayer = true;
     rest(Math.min(gfx.size.width / camera.pixelsPerWorldUnit, SNAP_SPAN));
   }
   rest(OPENING_SPAN, deg(OPENING_AZIMUTH));
@@ -254,59 +264,93 @@ export async function startWorld(canvas, { base = "/game/world", tinted = false,
   }
   setFrameCallback(frame);
 
-  // ---- input: drag to orbit and tilt, right/shift-drag to pan, wheel zooms
-  // only once the map has been clicked, two fingers pinch.
+  /* ---- input. The mouse is the game's own (core/input.js, verbatim):
+     left-drag pans, right-drag spins and tilts, the wheel zooms, C snaps
+     back. It is driven by the same context main.js hands it. Two things are
+     the site's, set up first so they run before the game's listeners:
+     the wheel only zooms once the map has been clicked (so it never steals
+     the page's scroll), and touch keeps its own gestures (a sideways swipe
+     orbits, two fingers pinch) so a finger can still scroll the page. */
   let engaged = false;
-  const pointers = new Map();
+  const touches = new Map();
   let pinch = 0;
-  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   canvas.addEventListener("pointerdown", (e) => {
     engaged = true;
     canvas.classList.add("engaged");
+    if (e.pointerType !== "touch") return;
+    e.stopImmediatePropagation();
     canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey });
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   });
   canvas.addEventListener("pointermove", (e) => {
-    const p = pointers.get(e.pointerId);
-    if (!p) return;
-    const dx = e.clientX - p.x, dy = e.clientY - p.y;
-    p.x = e.clientX; p.y = e.clientY;
-    if (pointers.size === 2) {
-      const [a, b] = [...pointers.values()];
+    if (e.pointerType !== "touch") return;
+    e.stopImmediatePropagation();
+    const t = touches.get(e.pointerId);
+    if (!t) return;
+    const dx = e.clientX - t.x;
+    t.x = e.clientX; t.y = e.clientY;
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch) zoom(d / pinch);
-      pinch = d;
-    } else if (p.pan) {
-      const [wx, wy] = screenDeltaToWorld(camera, -dx, -dy);
-      camera.targetX += wx; camera.targetY += wy;
-    } else {
-      camera.azimuth -= dx * 0.008;
-      if (e.pointerType !== "touch") {
-        camera.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, camera.pitch + dy * 0.006));
+      if (pinch) {
+        const [x, y, z] = centrePivot();
+        zoomAbout(camera, d / pinch, x, y, z);
       }
+      pinch = d;
+    } else {
+      const [x, y, z] = centrePivot();
+      rotateAbout(camera, (dx / gfx.size.width) * Math.PI * 2, x, y, z);
     }
     requestDraw();
   });
-  const release = (e) => { pointers.delete(e.pointerId); pinch = 0; };
+  const release = (e) => { touches.delete(e.pointerId); pinch = 0; };
   canvas.addEventListener("pointerup", release);
   canvas.addEventListener("pointercancel", release);
   canvas.addEventListener("pointerleave", () => { engaged = false; canvas.classList.remove("engaged"); });
   canvas.addEventListener("wheel", (e) => {
-    if (!engaged) return;
-    e.preventDefault();
-    zoom(Math.exp(-e.deltaY * 0.0015));
-  }, { passive: false });
-  function zoom(factor) {
-    const [low, high] = zoomLimits();
-    camera.pixelsPerWorldUnit = Math.max(low, Math.min(high, camera.pixelsPerWorldUnit * factor));
-    requestDraw();
-  }
+    if (!engaged) e.stopImmediatePropagation();
+  });
 
-  // C while the map is on screen, but never Ctrl/Cmd+C (copy) or typing.
-  addEventListener("keydown", (e) => {
-    if (e.code !== "KeyC" || e.ctrlKey || e.metaKey || e.altKey || !visible) return;
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
-    pressC();
+  /* main.js surfaceUnder: the world point the terrain drawn at a canvas
+     pixel stands on, as [x, y, height]. The ray is walked down from the
+     tallest the terrain can be, a quarter block at a time, and the first
+     block it is inside is the one drawn there. */
+  function surfaceUnder(xPix, yPix) {
+    const ground = (h) => screenToWorld(
+      camera, xPix, yPix + h * camera.pixelsPerWorldUnit * Math.cos(camera.pitch),
+      gfx.size.width, gfx.size.height);
+    const dh = Math.max(1e-3, 0.25 * win.step * Math.tan(camera.pitch));
+    for (let h = perLevel * win.levels; h > 0; h -= dh) {
+      const [x, y] = ground(h);
+      const surface = Math.max(0, heightAt(x, y));
+      if (surface >= h) return [x, y, surface];
+    }
+    const [x, y] = ground(0);
+    return [x, y, Math.max(0, heightAt(x, y))];
+  }
+  // The invisible pin: the ground drawn at the middle of the view.
+  const centrePivot = () => surfaceUnder(gfx.size.width / 2, gfx.size.height / 2);
+
+  attachInput(canvas, {
+    camera,
+    state: inputState,
+    size: gfx.size,
+    bounds: () => ({ width: win.worldWidth, height: win.worldHeight }),
+    /* main.js cameraPivot: after C the city is what the view is on, so a
+       spin or zoom turns about it while it is on screen; a pan lets go. */
+    cameraPivot: () => {
+      if (!inputState.cameraOnPlayer) return null;
+      const height = heightAt(focus[0], focus[1]);
+      const [xPix, yPix] = worldDeltaToScreen(
+        camera, focus[0] - camera.targetX, focus[1] - camera.targetY, height);
+      if (Math.abs(xPix) > gfx.size.width / 2 || Math.abs(yPix) > gfx.size.height / 2) return null;
+      return [focus[0], focus[1], height];
+    },
+    // main.js orbitPivot: the terrain surface actually drawn at screen centre.
+    orbitPivot: centrePivot,
+    // C only while the map is on screen, so a C typed elsewhere on the page
+    // does nothing.
+    get keyActions() { return visible ? { KeyC: pressC } : {}; },
   });
 
   new IntersectionObserver(([entry]) => {
