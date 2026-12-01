@@ -1,0 +1,1442 @@
+/* The game page's layout, on top of chat.css (which owns the text pane and
+   the palette). The story, with a panel that can snap away on either side of
+   it, and no bar across the top:
+
+     ┌─┬──────────┬───────────────────────┬──────────┬─┐
+     │r│ character│                       │ pack     │r│
+     │a│ lore     │        story          ├──────────┤a│
+     │i│ journal  │                       │ map      │i│
+     │l│          │                       │          │l│
+     └─┴──────────┴───────────────────────┴──────────┴─┘
+
+   Who you are heads the character sheet; the settings gear and the model
+   tags are at the foot of the right rail.
+
+   Each side is open or closed and nothing else. Closed, its column goes to
+   zero width and its rail of vertical labels stays -- so the story can run
+   the full width of the window with both sides shut, and a panel is still
+   one click from anywhere. The rails are never hidden, because they are the
+   only way back in.
+
+   Within the right column one pane can take the whole height: data-side-full
+   is "pack", "map", or "split" for the ordinary two-pane state.
+
+   The map pane's chrome is styled here: the viewer's JS only needs the
+   element ids (static/js/viewer/ui.js), not a stylesheet of its own. */
+
+h1, h2, h3, h4, b, strong { font-weight: normal; }
+/* Game over, where the input was: the one thing left to do. */
+.game-over {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border-top: var(--rule) solid var(--bad);
+  color: var(--bad); background: var(--panel-2);
+}
+.game-over[hidden], form.command-form[hidden] { display: none; }
+html, body { height: 100%; }
+/* What the panels sit on: black. Nothing else -- no grid, no vignette, no
+   wash. A phosphor screen is unlit glass everywhere the beam does not go,
+   and anything drawn on the background to stop it "reading as empty black"
+   is a thing the reference does not have. Empty black is the look. */
+body {
+  margin: 0; color: var(--text);
+  background: var(--bg);
+  font: 16px/1.5 "Fixedsys Excelsior", ui-monospace, Consolas, monospace;
+  height: 100vh; overflow: hidden;
+  display: flex; flex-direction: column;
+}
+
+/* --- prose inside a panel --------------------------------------------------
+
+   The lore and journal pages are paragraphs, not figures, so they get the
+   one thing the rest of this page does not: ordinary running text. A heading
+   is a tracked rule like the strip labels, so the three left-hand pages look
+   like three pages of one book. */
+.panel-heading {
+  margin: 14px 0 6px; color: var(--accent); font-size: 16px; font-weight: bold;
+  letter-spacing: .14em; text-transform: uppercase;
+  border-bottom: var(--rule) solid var(--line); padding-bottom: 3px;
+}
+.panel-page > .panel-heading:first-child { margin-top: 0; }
+.panel-body { margin: 0 0 8px; color: var(--text); line-height: 1.55; }
+/* What the game is telling you about ITSELF rather than about the world --
+   that a page is a shell over something not built yet. Dimmed and italic so
+   it never reads as lore. */
+.panel-note { margin: 0 0 8px; color: var(--dim); font-style: italic; line-height: 1.5; }
+
+/* The gaps between the panes are the splitter tracks, sized by --left-w,
+   --side-w and --pack-h/--map-h (static/js/game/layout.js).
+   The side columns are sized in pixels rather than in fr so that closing one
+   is a width of zero and does not rescale the other two; the story takes
+   whatever is left. Each splitter's own track is a variable too, so a hidden
+   splitter leaves no 10px gap behind it. */
+.game {
+  flex: 1; min-height: 0;
+  display: grid;
+  padding: 10px; box-sizing: border-box;
+  grid-template-columns:
+    auto
+    minmax(0, var(--left-w, 340px))
+    var(--vs-left, 10px)
+    minmax(0, 1fr)
+    var(--vs-right, 10px)
+    minmax(0, var(--side-w, 484px))
+    auto;
+  grid-template-rows: minmax(0, var(--pack-h, 2fr)) var(--hs, 10px) minmax(0, var(--map-h, 3fr));
+  grid-template-areas:
+    "railL left vsL feed vsR pack railR"
+    "railL left vsL feed vsR hsp  railR"
+    "railL left vsL feed vsR map  railR";
+}
+/* The gaps stay as spacing, but nothing grabs them: dragging is off for now,
+   so the tracks take no pointer and show no grip or resize cursor. */
+.splitter { position: relative; z-index: 3; touch-action: none; pointer-events: none; }
+.splitter.v.left { grid-area: vsL; }
+.splitter.v.right { grid-area: vsR; }
+.splitter.h { grid-area: hsp; }
+
+/* --- open and closed -------------------------------------------------------
+
+   Two states a side, and the rail is what the closed one leaves behind.
+   Every track WIDTH is written inline by layout.js -- these rules only take
+   things out of the document, because a track of zero still lets its pane
+   paint its border on top of the neighbour. */
+.game[data-left="closed"] > .side-left,
+.game[data-left="closed"] > .splitter.v.left { display: none; }
+.game[data-side="closed"] > .pack,
+.game[data-side="closed"] > .map,
+.game[data-side="closed"] > .splitter.h,
+.game[data-side="closed"] > .splitter.v.right { display: none; }
+
+/* One pane taking the whole right column. The hidden pane's row is collapsed
+   to 0fr rather than the pane merely covered, so the live one really does get
+   the height -- which is what the map's ResizeObserver reacts to. */
+.game[data-side-full="pack"] > .map,
+.game[data-side-full="pack"] > .splitter.h { display: none; }
+.game[data-side-full="map"] > .pack,
+.game[data-side-full="map"] > .splitter.h { display: none; }
+
+/* --- the rails -------------------------------------------------------------
+
+   A closed panel's only trace, and an open one's tab strip seen from
+   outside. Vertical labels rather than icons: this page has one bitmap face
+   and no icon set, and a word needs no legend. */
+.rail {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+  min-width: 0; padding: 0;
+}
+.rail-left { grid-area: railL; padding-right: 8px; }
+.rail-right { grid-area: railR; padding-left: 8px; }
+.rail-tab {
+  writing-mode: vertical-rl;
+  padding: 16px 5px; border-radius: 3px;
+  letter-spacing: .20em; font-size: 16px;
+  background: var(--panel);
+}
+.rail-tab.active {
+  color: var(--accent); border-color: var(--accent); background: none;
+}
+/* The right rail's foot, at the bottom: the model tags and the connection
+   lamp, then the gear. The tags run down the rail like its tabs, at a size
+   only the developer needs to read, so a long model name makes the rail
+   taller and never wider. */
+.rail-foot {
+  margin-top: auto;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+}
+
+/* --- the side panels -------------------------------------------------------
+
+   The left panel's three pages and the pack's two share one mechanism: only
+   the chosen page is in the document's flow. The pack's bar says which; the
+   left panel has no bar, and its rail IS its tab strip. */
+.side-left { grid-area: left; }
+.pack { grid-area: pack; }
+.panel-page[hidden] { display: none; }
+/* Fullscreened, the pack holds both pages at once (layout.js) -- one shared
+   scroll with equipment under inventory, not two half-height panes each
+   scrolling on their own. */
+.pack.stacked { overflow-y: auto; }
+.pack.stacked .panel-page { flex: none; overflow-y: visible; }
+/* Both pages are up at once, so the tabs that pick one have nothing left to
+   do -- the expand key is still the way back out of this state. */
+.pack.stacked .panel-tabs { display: none; }
+.panel-tabs { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
+.panel-tabs button {
+  padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: 16px; font-weight: bold; white-space: nowrap;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--dim);
+}
+.panel-tabs button:hover { color: var(--muted); background: none; }
+.panel-tabs button[aria-selected="true"] { color: var(--accent); }
+.panel-tabs button:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+/* The square key in a pane bar: expand the pane. */
+.pane-icon {
+  display: grid; place-items: center; flex: none;
+  width: 26px; height: 26px; padding: 0; letter-spacing: 0;
+}
+/* Its arrows are a drawing (layout.js), centred in the square by their own
+   symmetry rather than by a font's idea of where an arrow sits. */
+.key-icon {
+  display: block; width: 16px; height: 16px;
+  fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: square;
+}
+/* Each pane is a rectangle with a one-pixel teal hairline around it. That
+   hairline is the entire frame: no moulding, no bevel, no drop shadow, no
+   inner glow, and no survey grid inside it either. The grid was defended
+   here on the grounds that nothing should be drawn on plain black; the
+   reference draws everything on plain black, and the grid was visible as a
+   mesh over the prose at any zoom. */
+.game > section {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  position: relative; border-radius: var(--radius); overflow: hidden;
+  background: var(--panel);
+  border: var(--rule) solid var(--line);
+}
+.feed { grid-area: feed; }
+/* The story text and the command bar under it run a size up from the rest
+   of the page: they are what the player actually reads and types. The
+   feed's own headings (chat.css pins them at 16px) follow the body up. */
+.feed #chat, .feed #command-input, .feed #send { font-size: 18px; }
+.feed .line.readout h1, .feed .line.readout h2, .feed .line.readout h3,
+.feed .line.readout th, .feed .line.announce { font-size: inherit; }
+.map { grid-area: map; }
+
+/* The fight, docked in the story pane (static/js/game/fight-float.js): a
+   layer the size of the log's window, clipping a box the script keeps at
+   the window's bottom right, flush against the scrollbar and the command
+   line (whose rule closes the box, so it has no bottom border of its own). The story wraps
+   round it by two empty floats the script puts in the text (.fight-shape),
+   so the log is the positioned box everything is measured from. Scroll
+   anchoring is off: the script moves those floats every scroll frame and
+   keeps the log's place itself. */
+#chat { position: relative; overflow-anchor: none; }
+.fight-layer { position: absolute; z-index: 4; overflow: hidden; pointer-events: none; }
+.fight-layer[hidden] { display: none; }
+.fight-box {
+  position: absolute; top: 0; right: 0; width: 280px; max-height: calc(100% - 16px);
+  box-sizing: border-box; overflow-x: hidden; overflow-y: auto; padding: 5px;
+  background: var(--panel); border: var(--rule) solid var(--ink); border-bottom: 0;
+  pointer-events: auto; will-change: transform;
+}
+.fight-box .strip.combat { border-top: 0; margin: 0; padding: 0; gap: 4px; }
+.fight-box .strip-label { text-align: center; }
+/* min-width: a flex item will not shrink below its content otherwise, and a
+   long name pushed its card past the box (and a scrollbar under it). */
+.fight-box .strip.combat .fighter { padding: 2px 7px 2px 20px; min-width: 0; }
+.fight-box::-webkit-scrollbar { width: calc(4px / 3); }
+.fight-box::-webkit-scrollbar-thumb { background: var(--line); }
+/* A pane too narrow for a column beside it: the box spans the window's foot. */
+.fight-box.docked { width: 100%; max-height: 45%; border-width: var(--rule) 0 0; }
+/* A card's top line: the name, cut short if it must, and its health. */
+.fighter-top { display: flex; align-items: baseline; gap: 6px; }
+.fighter-top .fighter-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fighter-health { flex: none; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+.fight-shape { pointer-events: none; }
+
+.scroll { flex: 1; overflow-y: auto; padding: 12px 14px; min-height: 0; }
+
+/* A pane with controls is topped by the same strip -- the pack's tabs, the
+   map's controls -- so the panes read as units of one machine. Flat, one
+   shade darker than the pane, under a teal hairline. The story and the
+   character panel have nothing to put in one, so they have none. */
+.pane-bar, .map-bar {
+  background: var(--panel-2);
+  border-bottom: var(--rule) solid var(--line);
+}
+.pane-bar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+}
+/* A bar is its name and its keys, with the gap between them empty. The gap
+   used to be filled with a row of hash marks, as on a rack-mounted unit, and
+   that span also did the spacing: it was the flex child that grew. Taking it
+   out without this would have slid every pane's controls back against its
+   title, so the last thing in the bar now takes the slack itself. */
+.pane-bar > :last-child { margin-left: auto; }
+/* Load's slot list, under the Game row of the settings menu: in the menu's
+   flow, so the menu grows to hold it rather than clipping it. */
+.save-list {
+  align-self: stretch;
+  display: flex; flex-direction: column; gap: 4px; max-height: 320px;
+  overflow-y: auto; padding: 6px; background: var(--panel); border: var(--rule) solid var(--line);
+}
+.save-list[hidden] { display: none; }
+.save-list button {
+  display: flex; justify-content: space-between; gap: 14px; padding: 5px 10px;
+  font-size: 16px; text-align: left; white-space: nowrap; color: var(--text);
+}
+.save-list .save-when { color: var(--muted); }
+.save-empty { padding: 5px 10px; color: var(--muted); }
+/* Scrollbars: a thin dark track and a flat teal thumb, on every scroller in
+   the page (the feed, the command line, the pack, menus) alike. */
+::-webkit-scrollbar { width: calc(8px / 3); height: calc(8px / 3); }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--bezel-lo); }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 0; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
+/* --- the lamps ------------------------------------------------------------ */
+
+/* Which models the turn runs on, one dot each at the foot of the right rail:
+   the narrator (OpenAI) and the judge (jev, or a local SemIf model). A dot
+   pulses while its model is working -- the narrator for the whole turn, the
+   judge only while a batch of questions is out -- and both go red while the
+   backend is not answering. */
+.models { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 2px 0; }
+/* A bare dot; its tooltip names the model. */
+.model {
+  display: block; width: 12px; height: 12px; border-radius: 0;
+  background: var(--accent); cursor: help;
+}
+.model.busy { background: var(--warn); animation: model-pulse 0.9s ease-in-out infinite; }
+.model.off { background: var(--line); }
+.models.down .model { background: var(--bad); animation: none; }
+@keyframes model-pulse { 50% { opacity: 0.2; } }
+
+/* --- the settings menu (static/js/game/settings.js) --------------------------
+   Every setting on the page, and the game's own keys (new game, undo, save,
+   load, auto), in one box that opens leftward from the gear at the foot of
+   the right rail, so the panes carry only the game. A group per thing the
+   settings act on, each under a tracked rule like the panel headings. */
+.settings { position: relative; }
+/* No wider than the rail's tabs, so the gear does not widen the rail. */
+.settings-toggle { display: grid; place-items: center; padding: 3px; letter-spacing: 0; }
+.settings-toggle svg { display: block; width: 20px; height: 20px; }
+.settings-toggle[aria-expanded="true"] {
+  color: var(--accent); border-color: var(--accent); background: none;
+}
+.settings-menu {
+  position: absolute; bottom: 0; right: calc(100% + 8px); z-index: 40;
+  display: flex; flex-direction: column; gap: 14px;
+  width: max-content; max-width: calc(100vw - 80px); max-height: calc(100vh - 20px);
+  overflow-y: auto; box-sizing: border-box;
+  padding: 12px 14px; background: var(--panel); border: var(--rule) solid var(--accent);
+}
+.settings-menu[hidden] { display: none; }
+/* Labels and buttons, not text to copy: a drag across the controls selects
+   nothing. */
+.settings-menu { user-select: none; -webkit-user-select: none; }
+.settings-menu input { user-select: text; -webkit-user-select: text; }
+/* The page tabs, drawn as the pack's Inventory / Equipment tabs, on a rule. */
+.settings-tabs { flex-wrap: nowrap; padding-bottom: 6px; border-bottom: var(--rule) solid var(--line); }
+/* Every page in one grid cell, only the picked one visible: the box is as big
+   as its biggest page and does not jump about as the tabs turn. Hidden by
+   visibility, so a page that is not up cannot be tabbed into. */
+.settings-pages { display: grid; }
+.settings-pages > .settings-group { grid-area: 1 / 1; visibility: hidden; }
+.settings-pages > .settings-group.shown { visibility: visible; }
+.settings-row[hidden] { display: none; }
+.settings-group { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.settings-label {
+  color: var(--text); font-size: 16px; letter-spacing: .08em;
+  text-transform: uppercase; white-space: nowrap;
+}
+.settings-row > button { padding: 3px 10px; letter-spacing: .06em; }
+/* A switch that is on is lit. Music's button marks that with .active
+   (aria-pressed there means muted); the other two with aria-pressed. */
+#music-toggle.active, #crt-toggle[aria-pressed="true"], #fullscreen-toggle[aria-pressed="true"], #teal-toggle[aria-pressed="true"],
+#npc-names-toggle[aria-pressed="true"] {
+  color: var(--accent); border-color: var(--accent);
+}
+
+.strip { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 8px; }
+.strip:last-child { margin-bottom: 0; }
+.strip-label {
+  flex-basis: 100%; color: var(--muted); font-size: 16px; text-transform: uppercase;
+  letter-spacing: .12em;
+  padding-bottom: 2px; border-bottom: var(--rule) solid var(--line); margin-bottom: 2px;
+}
+.strip.combat { border-top: var(--rule) solid var(--line); margin-top: 16px; padding-top: 12px; gap: 6px; }
+.strip.combat .strip-label { color: var(--warn); }
+/* One fighter per card: name at chip size, then a smaller plain line of
+   what they have left, then their statuses wrapping underneath. The colour
+   says which side they are on; whose turn it is is a chevron in a bracket
+   down the card's left edge (the worn thing's mark, below), lit lettering
+   and a lit border. No card is filled. */
+.strip.combat .fighter {
+  position: relative; flex-basis: 100%; padding: 4px 9px 4px 20px; border-radius: 2px;
+  border: var(--rule) solid var(--line); color: var(--muted);
+}
+.strip.combat .fighter.turn { color: var(--accent); border-color: var(--accent); }
+.strip.combat .fighter.foe { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+.strip.combat .fighter.foe.turn { border-color: var(--bad); }
+.strip.combat .fighter.turn::before {
+  content: ""; position: absolute; left: 3px; top: 3px; bottom: 3px; width: 12px;
+  background: currentColor;
+  -webkit-mask: var(--chevron), var(--bracket);
+  mask: var(--chevron), var(--bracket);
+}
+.fighter.gone { opacity: .6; }
+.fighter.gone .fighter-name { text-decoration: line-through; }
+.fighter-name { font-size: 16px; font-weight: bold; letter-spacing: .06em; text-transform: uppercase; }
+.fighter-facts { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+/* Statuses are a mark on the name line, their words in its title: a stack
+   of chevrons pointing up for boons, in a yellower green, and down for
+   anything working against them, in a redder one -- one layer per status.
+   A stack is never taller than the name line: past two layers they squash
+   flatter to fit, so the card keeps its height however many there are. */
+.fighter-statuses { flex: none; display: flex; gap: 2px; align-self: center; }
+.fighter-status { display: flex; flex-direction: column; justify-content: center; height: 16px; }
+.fighter-status-layer {
+  flex: 0 1 8px; min-height: 3px; width: 10px; background: currentColor;
+  -webkit-mask: var(--rising) center / 100% 100% no-repeat; mask: var(--rising) center / 100% 100% no-repeat;
+}
+.fighter-status-layer + .fighter-status-layer { margin-top: -2px; }
+.fighter-status.boon { color: var(--boon); }
+.fighter-status.bane { color: var(--bane); transform: scaleY(-1); }
+
+/* --- stat cards: the numbers the player is playing against, so they get
+   the most weight on the sheet. Each stat wears its own colour (--stat) on
+   its label and its left edge -- but only ever a colour the page already has
+   a name for, so the sheet stays inside the palette instead of setting eight
+   unrelated hues beside each other. Health takes the alarm colour, because it
+   is the one number here that can tell you to stop. ---- */
+.stat-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px; margin-bottom: 12px;
+}
+/* Who this is, heading the sheet: the name lit, the purse at the far end of
+   its line, then gender and species under it. */
+.sheet-who { display: flex; align-items: baseline; gap: 10px; }
+.sheet-name {
+  min-width: 0; overflow-wrap: anywhere; color: var(--accent); font-weight: bold;
+  letter-spacing: .1em; text-transform: uppercase;
+}
+.sheet-purse {
+  margin-left: auto; color: var(--muted); letter-spacing: .14em;
+  text-transform: uppercase; white-space: nowrap;
+}
+.sheet-purse-amount { color: var(--text); font-variant-numeric: tabular-nums; }
+.sheet-about { margin: 0 0 8px; color: var(--muted); }
+.level-line { margin: 0 0 4px; font-weight: bold; }
+.level-points { margin: 0 0 8px; font-weight: bold; color: var(--warn); }
+.stat-card {
+  --stat: var(--accent);
+  padding: 4px 8px 6px; border: var(--rule) solid var(--line); border-left: var(--rule) solid var(--stat);
+  border-radius: 2px; background: none;
+}
+.stat-card[data-stat="health"] { --stat: var(--alarm); }
+.stat-card[data-stat="strength"] { --stat: var(--warn); }
+.stat-card[data-stat="dexterity"] { --stat: var(--hint); }
+.stat-card[data-stat="constitution"] { --stat: var(--matrix); }
+.stat-card[data-stat="intelligence"] { --stat: var(--pending); }
+.stat-card[data-stat="wisdom"] { --stat: var(--accent); }
+.stat-card[data-stat="charisma"] { --stat: var(--readout); }
+.stat-card[data-stat="initiative"] { --stat: var(--text); }
+.stat-card[data-stat="defence"] { --stat: var(--matrix); }
+.stat-top {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
+  white-space: nowrap;
+}
+.stat-label {
+  color: var(--stat); font-size: 16px; font-weight: bold;
+  letter-spacing: .14em; text-transform: uppercase;
+}
+.stat-label { overflow: hidden; text-overflow: ellipsis; }
+.stat-mod { color: var(--text); font-size: 16px; font-variant-numeric: tabular-nums; }
+.stat-value {
+  color: var(--bright); font-size: 32px; line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.stat-max { color: var(--muted); font-size: 16px; margin-left: 2px; }
+
+/* Health and defence read on one line each -- "HEALTH 40/40", "DEFENCE 12" --
+   so the pair costs two short plates instead of two tall tiles and the scores
+   below them start near the top of the panel. */
+.stat-card.oneline {
+  display: flex; align-items: baseline; gap: 8px; padding: 4px 8px;
+  /* No box: only the lit left edge, as the score rows under them have. */
+  border-top: none; border-right: none; border-bottom: none;
+}
+.stat-card.oneline .stat-top { flex: 1 1 auto; min-width: 0; }
+.stat-card.oneline .stat-value { flex: 0 0 auto; font-size: 20px; line-height: 1.2; }
+.stat-card.oneline .stat-max { font-size: 14px; }
+
+/* The scores under health and defence are rows, not plates: a lit left edge
+   and a hairline under each, the same shape the inventory's item rows use.
+   Seven boxed panels filled the sheet with borders and pushed the statuses
+   off the bottom of the panel; as a list the whole sheet reads at a glance
+   and the two numbers that can kill you keep the only plates. */
+.stat-list { display: flex; flex-direction: column; margin-bottom: 12px; }
+.stat-card.compact {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 3px 8px 3px 10px; background: none;
+  border: 0; border-left: var(--rule) solid var(--stat);
+  border-bottom: var(--rule) solid rgba(var(--accent-rgb), .14);
+  border-radius: 0;
+}
+.stat-card.compact .stat-top { flex: 1 1 auto; min-width: 0; }
+.stat-card.compact .stat-label { font-size: 15px; letter-spacing: .1em; }
+.stat-card.compact .stat-mod { font-size: 15px; }
+.stat-card.compact .stat-value {
+  flex: 0 0 auto; font-size: 19px; line-height: 1.2; min-width: 1.8em; text-align: right;
+}
+/* A card whose tip says where its value comes from lights while hovered:
+   its whole outline, top, bottom and both sides. A score row has only a
+   left edge and a hairline under it: those two borders light, and only the
+   top and right are drawn inside the row (a full inset outline doubled the
+   left and bottom lines), so the rows are not pushed apart. */
+.stat-card.explained:hover { border-color: var(--stat); }
+.stat-card.compact.explained:hover {
+  background: none;
+  box-shadow: inset 0 var(--rule) 0 0 var(--stat), inset calc(-1 * var(--rule)) 0 0 0 var(--stat);
+}
+
+.game .empty { color: var(--dim); }
+.items { margin: 0; padding: 0; list-style: none; }
+
+/* --- inventory items ------------------------------------------------------ */
+
+/* Each thing carried is a line, not a plate: a hairline underneath it and a
+   lit left edge when it is open or under the pointer. Boxing every row put
+   four borders around every object in the pack, which is the noise this
+   redesign exists to remove. The two numbers line up down the whole list;
+   the header above names them. */
+.items { display: flex; flex-direction: column; gap: 0; }
+.items li.item-row {
+  position: relative;
+  padding: 6px 8px 6px 17px; cursor: pointer;
+  border: 0; border-bottom: var(--rule) solid rgba(var(--accent-rgb), .14);
+  border-left: var(--rule) solid transparent;
+}
+/* A thing worn or sheathed: a bracket down the row's left edge -- a hook at
+   each end and a point at the middle aimed at the name. Four mask layers on
+   one teal fill, so the ends and the point keep their shape however tall the
+   row grows. A drawn thing adds a chevron just outside the point. The fight
+   card whose turn it is wears the same mark. */
+:root {
+  --bracket:
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'><path d='M0 0h8v2H2v3H0z'/></svg>") left top / 8px 5px no-repeat,
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 10'><path d='M0 0h2l5 5-5 5H0z'/></svg>") left center / 7px 10px no-repeat,
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'><path d='M0 0h2v3h6v2H0z'/></svg>") left bottom / 8px 5px no-repeat,
+    linear-gradient(#000, #000) left top / 2px 100% no-repeat;
+  --chevron: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 14'><path d='M0 0h3l7 7-7 7H0l7-7z'/></svg>") 2px center / 10px 14px no-repeat;
+  /* One chevron pointing up: a layer of a fighter's status mark. */
+  --rising: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 8'><path d='M0 4l5-4 5 4v4l-5-4-5 4z'/></svg>");
+}
+.item-row.on-body::before {
+  content: ""; position: absolute; left: 2px; top: 3px; bottom: 3px; width: 12px;
+  background: var(--accent);
+  -webkit-mask: var(--bracket);
+  mask: var(--bracket);
+}
+.item-row.drawn::before {
+  -webkit-mask: var(--chevron), var(--bracket);
+  mask: var(--chevron), var(--bracket);
+}
+.item-row:hover, .item-row.open { border-left-color: var(--accent); background: none; }
+.item-row:hover .item-name, .item-row.open .item-name { color: var(--accent); }
+/* Name, the action button, then two number columns that line up down the
+   whole list. The button's column fits its longest label, SHEATHE (85px at
+   15px with the buttons' letter-spacing); a font swap that widens it needs
+   this widened too. */
+.item-head, .item-header {
+  display: grid; grid-template-columns: 1fr 92px 36px 52px 48px 36px 24px; align-items: center; gap: 4px;
+}
+/* The pack's tabs: weapons, tools, consumables, armour & clothing, misc. */
+/* One row always: each tab takes its share of the width, never wraps. The
+   labels run to about 56 letters (0.54em each in Share Tech Mono) plus 76px
+   of padding, borders and gaps, so the size shrinks below 14px when the
+   pane is too narrow for them, instead of the text spilling out of its box.
+   The labels are all capitals, so the text box is trimmed to the capitals
+   and the padding alone sets the gap above and below: equal, whatever the
+   face's own ascent and descent are. */
+.item-tabs { display: flex; gap: 4px; margin-bottom: 8px; container-type: inline-size; }
+.item-tabs button {
+  flex: 1 1 auto; min-width: 0; white-space: nowrap;
+  font: inherit; font-size: min(14px, round(down, (100cqi - 76px) / 31, 1px)); padding: 7px 4px; cursor: pointer;
+  text-box: trim-both cap alphabetic;
+  background: none; color: var(--text); border: var(--rule) solid var(--line);
+  text-transform: uppercase; letter-spacing: 0;
+}
+.item-tabs button:hover, .item-tabs button:focus-visible { border-color: var(--accent); }
+.item-tabs button.none { color: var(--dim); }
+.item-tabs button.active {
+  border-color: var(--accent); color: var(--accent); background: none;
+}
+/* Wear / remove / equip / draw / sheathe: the same command the player could type. */
+.item-act {
+  font: inherit; font-size: 15px; padding: 0 6px; height: 24px; cursor: pointer;
+  background: none; color: var(--accent); border: var(--rule) solid var(--line);
+  /* The inherited 1.5 line is taller than the 24px box, which pushed the
+     word onto the bottom border: a line of the font's own height, centred.
+     The words are capitals, which leave the font's descender room empty
+     below them; 2px on top evens that out. */
+  display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+  padding-top: 2px;
+}
+.item-act:hover, .item-act:focus-visible { border-color: var(--accent); }
+.item-act:disabled { color: var(--muted); cursor: wait; }
+.item-trash {
+  display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  background: none; border: var(--rule) solid transparent; color: var(--muted); cursor: pointer;
+}
+.item-trash:hover, .item-trash:focus-visible { color: var(--bad); border-color: var(--bad); }
+.items li.item-header {
+  padding: 0 9px 3px 15px; border-bottom: var(--rule) solid var(--line);
+  color: var(--muted); font-size: 16px; text-transform: uppercase;
+  letter-spacing: .12em;
+}
+.item-name { min-width: 0; overflow-wrap: anywhere; color: var(--bright); }
+.item-count { color: var(--muted); }
+.item-head .item-weight, .item-head .item-value, .item-head .item-rarity, .item-head .item-qty { padding: 1px 6px; }
+.item-weight, .item-value, .item-rarity, .item-qty {
+  text-align: right; color: var(--text); font-size: 16px; font-variant-numeric: tabular-nums;
+}
+.item-header .item-weight, .item-header .item-value, .item-header .item-rarity, .item-header .item-qty { color: var(--dim); }
+/* A column title sorts the list (static/js/game/panel.js, sortHeader); the
+   one sorted by is lit. */
+.item-header .sortable { cursor: pointer; }
+.item-header .sortable:hover, .item-header .sortable:focus-visible { color: var(--accent); outline: none; }
+.item-header .sortable.sorted { color: var(--accent); }.item-teaser {
+  margin-top: 2px; color: var(--dim); font-size: 16px; font-style: italic;
+}
+
+/* --- equipment -------------------------------------------------------------- */
+
+/* The body as a stick figure of squares beside a list you can read
+   (static/js/game/equipment.js). A square holds what a thing IS as a small
+   bitmap; an empty one is dashed and dim, a see-through dashed one is a
+   second limb under the same piece, and a lit line joins two filled places.
+   A small diamond marks a thing with a power of its own, whatever it is. */
+.eq-page { padding-top: 6px; }
+.eq-icon { display: block; flex: none; shape-rendering: crispEdges; }
+.eq-body-line { display: flex; gap: 12px; justify-content: space-between; color: var(--dim); margin-bottom: 6px; }
+.eq-body-line b { color: var(--accent); letter-spacing: .08em; text-transform: uppercase; }
+/* The figure stands clear of the bar above it and level with the middle of
+   the list's rows beside it (equipment.js sets its top margin), not pinned
+   to the top. */
+.eq-mani { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; }
+.eq-mani.under { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+.eq-mani.under > .eq-list { width: 100%; }
+.eq-fig { position: relative; flex: none; margin: 12px 0; }
+.eq-fig > svg { position: absolute; left: 0; top: 0; overflow: visible; }
+
+.eq-sq {
+  position: absolute; display: grid; place-items: center; padding: 0; margin: 0; cursor: pointer;
+  color: var(--bright); background: var(--panel); border: 1px solid var(--text); border-radius: 0;
+}
+.eq-sq .eq-icon { filter: drop-shadow(0 0 2px rgba(var(--accent-rgb), .5)); }
+.eq-sq:hover, .eq-sq.open, .eq-sq.hot {
+  color: var(--accent); border-color: var(--accent); background: rgba(var(--accent-rgb), .12);
+}
+.eq-sq.hot { box-shadow: 0 0 9px rgba(var(--accent-rgb), .45); }
+.eq-sq.empty { color: var(--dim); border: 1px dashed var(--ink); }
+.eq-sq.empty .eq-icon { opacity: .34; filter: none; }
+.eq-sq.empty:hover .eq-icon, .eq-sq.empty.open .eq-icon, .eq-sq.empty.hot .eq-icon { opacity: .7; }
+.eq-sq.ghost { opacity: .46; border-style: dashed; }
+.eq-sq.ghost:hover, .eq-sq.ghost.hot { opacity: .8; }
+.eq-sq.bare { cursor: default; opacity: .4; }
+.eq-sq.bare:hover { color: var(--dim); border-color: var(--ink); background: var(--panel); }
+.eq-sq.wonder::before, .eq-mark {
+  content: ""; width: 7px; height: 7px; transform: rotate(45deg); flex: none;
+  background: var(--warn); box-shadow: 0 0 6px rgba(210, 255, 106, .6);
+}
+.eq-sq.wonder::before { position: absolute; left: -4px; top: -4px; }
+.eq-mark { margin: 0 -2px 0 -4px; }
+
+.eq-place { color: var(--dim); }
+.eq-name { color: var(--bright); overflow-wrap: anywhere; }
+.eq-name.none { color: var(--dim); font-style: italic; }
+.eq-fact { color: var(--text); }
+.eq-teaser { color: var(--dim); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.eq-row {
+  display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 1px 4px; line-height: 18px;
+  border-bottom: 1px dotted rgba(var(--line-rgb), .9); cursor: pointer;
+}
+.eq-row > .eq-icon { color: var(--bright); filter: drop-shadow(0 0 2px rgba(var(--accent-rgb), .5)); }
+.eq-row.none > .eq-icon { color: var(--dim); opacity: .34; filter: none; }
+.eq-row:hover, .eq-row.hot, .eq-row.open { background: linear-gradient(90deg, rgba(var(--accent-rgb), .14), transparent); }
+.eq-txt { min-width: 0; flex: 1; }
+.eq-rar {
+  flex: none; min-width: 15px; height: 15px; line-height: 14px; padding: 0 2px; text-align: center;
+  font-size: 14px; color: var(--text); border: 1px solid var(--line);
+}
+.eq-rar.high { color: var(--panel); background: var(--accent); border-color: var(--accent); }
+
+.eq-section {
+  display: flex; align-items: baseline; gap: 8px; margin: 10px 0 2px;
+  color: var(--accent); letter-spacing: .08em; text-transform: uppercase;
+}
+.eq-section::after { content: ""; order: 1; flex: 1; border-bottom: 1px dotted var(--line); transform: translateY(-3px); }
+.eq-count { order: 2; color: var(--dim); letter-spacing: 0; text-transform: none; }
+.eq-nothing { padding-left: 4px; font-style: italic; }
+.eq-aline {
+  display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 4px;
+  border-bottom: 1px dotted rgba(var(--line-rgb), .9); cursor: pointer;
+}
+.eq-aline:hover, .eq-aline.open { background: linear-gradient(90deg, rgba(var(--accent-rgb), .14), transparent); }
+.eq-aline > .eq-icon { color: var(--bright); filter: drop-shadow(0 0 2px rgba(var(--accent-rgb), .5)); }
+.eq-aline .eq-name { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The name keeps its width; the details take what is left, and give way first. */
+.eq-aline .eq-meta { flex: 1 1 0; min-width: 0; text-align: right; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* An opened place: the game's own item card and the moves it can make; an
+   empty one opened says what you carry that would go there. */
+.eq-open {
+  display: flow-root; position: relative; z-index: 0;
+  margin: 6px 0 8px; padding: 8px 10px; background: rgba(var(--accent-rgb), .05);
+  border: 1px solid var(--line); border-left: var(--rule) solid var(--accent); cursor: default;
+}
+/* The box is the frame: no second rule across the top of the card in it. */
+.eq-open .item-card { margin: 0; padding-top: 0; border-top: 0; }
+/* Opened beside the figure and running past its feet, the card takes the
+   whole width under it: an L, its text wrapping round the corner (a float
+   the height of the figure keeps the top part beside it) and its outline
+   drawn to the same L (equipment.js). Its blocks are plain blocks here so
+   their lines wrap round that corner instead of each block keeping one
+   width all the way down; the ones with rules and wells keep theirs. */
+.eq-open.wide { border: 0; background: none; }
+.eq-frame { position: absolute; left: 0; top: 0; z-index: -1; overflow: visible; pointer-events: none; }
+.eq-notch { float: left; }
+.eq-open.wide .item-card, .eq-open.wide .ic-lead, .eq-open.wide .ic-section { display: block; }
+.eq-open.wide .item-card > * + * { margin-top: 16px; }
+.eq-open.wide .ic-lead > * + * { margin-top: 6px; }
+.eq-open.wide .ic-section > * + * { margin-top: 8px; }
+.eq-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.eq-act {
+  padding: 1px 8px; font: inherit; color: var(--accent); cursor: pointer;
+  background: rgba(var(--accent-rgb), .06); border: 1px solid var(--line);
+}
+.eq-act:hover { background: rgba(var(--accent-rgb), .18); border-color: var(--accent); }
+.eq-act:disabled { opacity: .5; cursor: wait; }
+.eq-cost { color: var(--warn); }
+.eq-cost.free { color: var(--dim); }
+.eq-fits-head { display: flex; justify-content: space-between; gap: 10px; color: var(--accent); }
+.eq-fit { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.eq-fit > .eq-icon { color: var(--bright); }
+.eq-fit .eq-name { flex: 1; min-width: 0; }
+.eq-fits p { margin: 6px 0 0; }
+
+/* The pack's bar: the body the equipment is laid out on, when there is room
+   (equipment.js shows it), and one heading for both pages when expanded. */
+.pack-body {
+  flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--accent);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pack-body[hidden] { display: none; }
+.pack-body:not([hidden]) + .pane-icon { margin-left: 0; }
+.pack-both {
+  display: none; font-size: 16px; font-weight: bold; white-space: nowrap;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--accent);
+}
+.pack.stacked .pack-both { display: inline; }
+/* Expanded, the equipment comes first and the inventory follows under its
+   own heading. */
+.pack.stacked > .pane-bar { order: -2; }
+.pack.stacked > #tab-equipment { order: -1; padding-bottom: 0; }
+.pack.stacked > #tab-inventory::before {
+  content: "Inventory"; display: block; margin: 0 0 8px; padding-bottom: 3px;
+  color: var(--accent); letter-spacing: .08em; text-transform: uppercase;
+  border-bottom: 1px dotted var(--line);
+}
+
+/* --- the map ------------------------------------------------------------- */
+
+/* The expand key is pinned to the corner rather than carried in the flow,
+   so it stands where every other pane's does whatever the rest of the bar
+   does -- in the flow it rode along with the readouts and landed beside the
+   tabs the moment they wrapped. Only the readouts can reach that corner, so
+   only they keep clear of it (.map-readouts). */
+.map-bar {
+  position: relative;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; padding: 5px 10px;
+}
+.view-tabs { display: flex; gap: 5px; }
+.view-tabs button { padding: 2px 5px; letter-spacing: .06em; }
+.view-tabs button.active {
+  border-color: var(--accent); color: var(--accent); background: none;
+}
+.view-tabs button:disabled { color: var(--dim); cursor: not-allowed; }
+/* The position readout, drawn as the lit numeric window it is on every panel
+   in the references, in the page's own cyan: one screen, one colour, so a
+   number the map reports does not read as a different system from the text
+   beside it. Tabular figures because they change every frame while walking,
+   and a proportional font makes the whole readout jitter as their widths
+   change. */
+/* Never broken up: the two readouts ride the tabs' row, tracked tight so
+   that all of it fits on one line at the column's width, and move down
+   together only on a column too narrow for that. The right margin is the
+   corner the expand key keeps. */
+.map-readouts {
+  display: flex; flex-wrap: nowrap; align-items: center;
+  gap: 5px 12px; margin-right: 66px;
+}
+.world-coords {
+  color: var(--text); font-size: 14px; letter-spacing: 0;
+  text-transform: uppercase; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 0;
+}
+.viewer-controls { position: absolute; top: 5px; right: 10px; display: flex; align-items: flex-start; gap: 6px; }
+/* The square icon keys flanking a panel screen: same moulding as every other
+   button, but a tile rather than a labelled key. */
+.viewer-controls button {
+  display: grid; width: 26px; height: 26px; padding: 0; place-items: center;
+  font-size: 16px; letter-spacing: 0;
+  /* U+21B6/U+21B7, which Fixedsys Excelsior does not carry -- under the page
+     font they draw as tofu. */
+  font-family: "Cascadia Mono", "IBM Plex Mono", monospace;
+}
+/* The full-screen key: a letter in the page font, so no trailing letter
+   spacing to push it off the middle. */
+.viewer-controls .map-screen-key {
+  font-family: inherit; line-height: 1; letter-spacing: 0;
+  /* The font's line box keeps room for descenders under a capital, which
+     sat the F about 1.5px above the middle. 1px of padding puts it back on
+     the middle (measured in a screenshot at 8x). */
+  padding-top: 1px;
+}
+.map-screen-key[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+/* The map over everything (map-screen.js): the whole window, no frame. Under
+   the tooltip panel (60), the loot window (900) and the ask box (2000), so
+   those still come up over it. */
+.map.screen {
+  position: fixed; inset: 0; z-index: 50;
+  border: 0; border-radius: 0;
+}
+/* A word, not a glyph: takes back the width and the page font. */
+#clear-state {
+  width: auto; padding: 0 8px; font-family: inherit; font-size: 16px;
+  letter-spacing: .06em; white-space: nowrap; color: var(--muted);
+}
+#clear-state:hover, #clear-state:focus-visible { color: var(--accent); }
+
+/* The world's clock, beside the coordinates: both answer "where and when
+   am I". Plain text like the coords, no box. */
+.poi-toggle {
+  display: flex; align-items: center; gap: 6px; cursor: pointer;
+  color: var(--text); font-size: 16px; letter-spacing: .08em;
+  text-transform: uppercase; white-space: nowrap;
+}
+.poi-toggle input { width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--accent); }
+.poi-hud.off { display: none; }
+.world-time { display: flex; align-items: center; gap: 6px; }
+.world-clock {
+  color: var(--text); font-size: 14px; letter-spacing: 0; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 0;
+}
+.time-speeds { display: flex; gap: 4px; }
+.time-speeds button { padding: 1px 7px; font-size: 16px; letter-spacing: .08em; color: var(--text); }
+.time-speeds button.active {
+  border-color: var(--accent); color: var(--accent);
+}
+
+/* The settings menu's sliders: C zoom and music volume. Track in the line
+   colour, thumb in the accent so it reads as the one thing on it you can grab. */
+.settings-slider {
+  display: flex; align-items: center; gap: 6px;
+  color: var(--text); font-size: 16px; letter-spacing: .08em;
+  text-transform: uppercase; white-space: nowrap;
+}
+.settings-slider input {
+  width: 120px; height: 22px; margin: 0; background: transparent; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+}
+.settings-slider input::-webkit-slider-runnable-track { height: 4px; background: var(--line); }
+.settings-slider input::-webkit-slider-thumb {
+  width: 12px; height: 18px; margin-top: -7px;
+  border: var(--rule) solid var(--accent); border-radius: 2px; background: var(--bezel-lo);
+  -webkit-appearance: none; appearance: none;
+}
+.settings-slider input:hover::-webkit-slider-thumb,
+.settings-slider input:focus-visible::-webkit-slider-thumb { background: var(--accent); }
+.settings-slider input:focus-visible { outline: none; }
+.settings-slider input::-moz-range-track { height: 4px; background: var(--line); }
+.settings-slider input::-moz-range-thumb {
+  width: 12px; height: 18px; border: var(--rule) solid var(--accent); border-radius: 2px;
+  background: var(--bezel-lo);
+}
+
+/* The settings menu's drop-downs (music style), drawn like its buttons. */
+.settings-select {
+  display: flex; align-items: center; gap: 6px;
+  color: var(--text); font-size: 16px; letter-spacing: .08em;
+  text-transform: uppercase; white-space: nowrap;
+}
+.settings-select select {
+  background: var(--bg); color: var(--text); cursor: pointer;
+  border: var(--rule) solid var(--line); border-radius: 3px; padding: 3px 6px;
+  font-family: inherit; font-size: 16px; letter-spacing: .06em; text-transform: uppercase;
+}
+.settings-select select:hover, .settings-select select:focus-visible {
+  border-color: var(--accent); color: var(--accent); outline: none;
+}
+
+/* The compass, on the map in the top right: a bare cross with a letter at
+   each arm's end, no ring and no disc behind it. It turns flat with the map's rotation and never with its
+   tilt (main.js compassBearings), so it never reads skewed. Hidden over a
+   local room graph, which has no north. */
+.compass { display: block; overflow: visible; pointer-events: none; }
+.compass-large {
+  position: absolute; z-index: 3; top: 14px; right: 14px; width: 104px; height: 104px;
+}
+/* An <svg> is out of reach of the browser's own [hidden] rule. */
+.compass[hidden] { display: none; }
+/* A control that belongs to one view, put away in the other (ui.js
+   setView). Spelled out because the controls' own display: flex outranks
+   [hidden]. */
+[data-view][hidden] { display: none; }
+/* The dark stroke under each mark keeps it legible over bright ground. */
+.compass line, .compass text { paint-order: stroke; stroke-linecap: square; }
+.compass line { stroke: var(--text); stroke-width: .75; }
+.compass text {
+  fill: var(--text); font-size: 10px; stroke: rgba(var(--well-rgb), .9); stroke-width: 2.5;
+}
+
+.viewer-stage {
+  position: relative; flex: 1; min-height: 0; overflow: hidden;
+  padding: 7px; background: var(--bezel-lo);
+}
+/* The map's own edge: a hairline inset from the pane's padding, and nothing
+   else. It sits above the HUD layers (z-index 2 and 3) and takes no pointer,
+   so dragging the map still drags the map. */
+.viewer-stage::after {
+  content: ""; position: absolute; inset: 7px; z-index: 4; pointer-events: none;
+  border: var(--rule) solid rgba(var(--accent-rgb), .22); border-radius: 4px;
+}
+/* The map is drawn coarse and enlarged nearest-neighbour by its own present
+   pass (js/viewer/core/gfx.js), onto a canvas at the display's resolution.
+   `pixelated` only matters where the canvas and the display still differ by
+   a rounding pixel: it keeps that last step hard-edged too. The POI tags,
+   the compass and the tooltips are DOM on top of this, so they stay crisp
+   whatever the canvas does. */
+#terrain-canvas {
+  display: block; width: 100%; height: 100%; border-radius: 4px;
+  cursor: grab; touch-action: none;
+  /* crisp-edges first as the fallback: where both are understood the
+     later declaration wins, and `pixelated` is the one that means
+     nearest-neighbour everywhere rather than "sharpen somehow". */
+  image-rendering: crisp-edges; image-rendering: pixelated;
+}
+/* Until boot has drawn a finished frame (viewer/main.js) the map is black:
+   the sea, the weather and the HUD were all drawing over a half-built map.
+   Only the "Loading..." line shows. */
+.viewer-stage.loading { background: #000; }
+.viewer-stage.loading > :not(#viewer-status) { opacity: 0; pointer-events: none; }
+#terrain-canvas:active { cursor: grabbing; }
+/* A click focuses the map so the arrow keys walk (core/input.js); after any
+   key was pressed the browser drew its own white focus ring round it. The
+   pane's frame lights instead, and only for focus from the keyboard
+   (dungeon.css). */
+#terrain-canvas:focus { outline: none; }
+/* "Loading..." and the like: in the title band the room's name or the
+   ground takes once the map is up (.local-hud, .ground-readout), over it. */
+#viewer-status {
+  position: absolute; z-index: 4; top: 0; left: 0; right: 0; box-sizing: border-box;
+  padding: 9px 13px; border-bottom: var(--rule, var(--rule)) solid var(--ink);
+  background: var(--bg); color: var(--accent);
+  font-size: 16px; letter-spacing: .10em;
+  text-transform: uppercase;
+}
+/* The room's name alone, until it is clicked: then its description opens
+   under it, whole (ui.js), and a second click puts it away again. A band
+   across the whole top of the map, closed by one rule: a
+   terminal's title line. The large compass steps down below it. */
+.local-hud {
+  position: absolute; z-index: 3; top: 0; left: 0; right: 0; box-sizing: border-box;
+  padding: 9px 13px; border-bottom: var(--rule, var(--rule)) solid var(--ink);
+  background: var(--bg);
+}
+.viewer-stage:has(.local-hud:not([hidden])) .compass-large { top: 58px; }
+/* Room names written inside the rooms of a floor plan, placed and sized to
+   fit by local/room-labels.js. Under the HUD boxes; the pointer goes through
+   to the map. */
+.room-labels.off { display: none; }
+.room-labels { position: absolute; inset: 7px; z-index: 2; overflow: hidden; pointer-events: none; }
+.room-label {
+  position: absolute; top: 0; left: 0; white-space: pre; text-align: center;
+  color: var(--text); letter-spacing: 0; text-transform: none;
+  text-shadow: 0 0 3px #000, 0 0 2px #000; will-change: transform;
+}
+.room-label.current { color: var(--bright); }
+/* How many more people a room holds than its figures show
+   (room-labels.js): small, in the map's whitish cyan, set clear of them. */
+.room-crowd {
+  position: absolute; top: 0; left: 0; font-size: 12px; line-height: 1; letter-spacing: 1px;
+  color: #d6fffb; background: var(--bg); border: 1px solid #5fbfaa; padding: 2px 4px;
+  will-change: transform;
+}
+/* A known room's name, following the pointer on the local map. Drawn as
+   the page's hover panel (.term-tip, chat.css) is. */
+.room-tooltip {
+  position: absolute; z-index: 4; pointer-events: none;
+  padding: 6px 10px; border: var(--rule) solid var(--accent); border-radius: 2px;
+  background: var(--panel-2); color: var(--text);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .5);
+  font-size: 16px; white-space: nowrap;
+}
+.room-tooltip.locked { border-color: var(--bad); color: var(--bad); }
+.local-hud h2 {
+  margin: 0; font-size: 16px; color: var(--accent);
+  font-weight: bold; letter-spacing: .16em;
+  text-transform: uppercase;
+}
+.local-hud p { margin: .35rem 0 0; font-size: 16px; color: var(--text); line-height: 1.45; }
+.local-hud-name {
+  margin: 0; padding: 0; border: 0; background: none; cursor: pointer; text-align: left;
+  font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit;
+}
+.local-hud-name::before { content: "▸ "; }
+.local-hud-name[aria-expanded="true"]::before { content: "▾ "; }
+.local-hud-name:hover, .local-hud-name:focus-visible { color: var(--bright); outline: none; }
+/* The one prompt the map ever pushes at the player: a band across the
+   bottom edge. Lit hard, because it is the only thing on this screen that
+   is asking for a keypress. */
+.poi-prompt {
+  position: absolute; z-index: 3; bottom: 0; left: 0; right: 0;
+  padding: 7px 16px; border-top: var(--rule) solid var(--accent);
+  background: rgba(var(--well-rgb), .92); color: var(--accent);
+  font-size: 16px; font-weight: bold; line-height: 20px; text-align: center;
+  letter-spacing: .14em; text-transform: uppercase;
+}
+.poi-prompt[hidden] { display: none; }
+/* The speed badge sits in the bands' corner otherwise. */
+.viewer-stage:has(.poi-prompt:not([hidden])) .move-speed,
+.viewer-stage:has(.travel-bar:not([hidden])) .move-speed { bottom: 48px; }
+.viewer-stage:has(.poi-prompt:not([hidden])):has(.travel-bar:not([hidden])) .move-speed {
+  bottom: calc(82px + var(--rule));
+}
+/* A walk in progress, with the button that stops it: the same band as the
+   prompt, the top being the ground readout's. While the prompt is up the
+   walk's band stacks on top of it. */
+.travel-bar {
+  position: absolute; z-index: 3; bottom: 0; left: 0; right: 0;
+  box-sizing: border-box; height: calc(34px + var(--rule));
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  padding: 0 16px; border-top: var(--rule) solid var(--accent);
+  background: rgba(var(--well-rgb), .92); color: var(--accent);
+  font-size: 16px; font-weight: bold; line-height: 20px;
+  letter-spacing: .14em; text-transform: uppercase;
+}
+.travel-bar[hidden] { display: none; }
+.poi-prompt:not([hidden]) ~ .travel-bar { bottom: calc(34px + var(--rule)); }
+.travel-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.travel-bar button {
+  padding: 1px 10px; border: var(--rule) solid var(--accent); border-radius: 3px;
+  background: none; color: var(--accent); cursor: pointer;
+  font: inherit; letter-spacing: inherit; text-transform: inherit;
+}
+.travel-bar button:hover, .travel-bar button:focus-visible { background: none; color: var(--bright); border-color: var(--bright); outline: none; }
+/* Where the player is -- the region, then the ground under their feet --
+   top-left, a size under the map's other readouts. It wraps rather than
+   running off the map: a region name and a ground name together outrun the
+   map's width on any column narrower than the screen. The same title band
+   as a room's name on the local map (.local-hud). */
+.ground-readout {
+  position: absolute; z-index: 3; top: 0; left: 0; right: 0; box-sizing: border-box;
+  padding: 4px 13px 3px; border-bottom: var(--rule, var(--rule)) solid var(--ink);
+  background: var(--bg); color: var(--text);
+  font-size: 13px; letter-spacing: .1em; text-transform: uppercase;
+  line-height: 1.35; overflow-wrap: break-word;
+  pointer-events: none;
+}
+.viewer-stage:has(.ground-readout:not([hidden])) .compass-large { top: 58px; }
+/* Each line a small dim label, then the name: the label column is a fixed
+   width so the two names start at the same place and read as a pair. */
+.ground-readout .ground-row { display: flex; gap: 8px; }
+.ground-readout .ground-label {
+  flex: 0 0 5.2em; color: var(--muted); font-size: 11px; letter-spacing: .1em; padding-top: 2px;
+}
+.ground-readout .ground-value { color: var(--text); }
+.ground-readout .ground-row + .ground-row .ground-value { color: var(--accent); }
+/* The movement-speed badge: one number the player reads at a glance, so it
+   is small, in the bottom-right corner. */
+.move-speed {
+  position: absolute; z-index: 3; bottom: 14px; right: 14px;
+  padding: 1px 7px; border: var(--rule) solid rgba(var(--line-rgb), .5); border-radius: 3px;
+  background: rgba(var(--well-rgb), .88); color: var(--text);
+  font-size: 13px; letter-spacing: .12em; white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Too narrow for three columns: the story, then whichever panels are open,
+   stacked under it. The rails stay, so they are still how a panel is opened. */
+@media (max-width: 760px) {
+  .game {
+    gap: 10px;
+    /* The story keeps a real height and the panels under it scroll into
+       view. A 1fr story row shrank to whatever the open panels left, and its
+       command line spilled out under the pack, which covered Send. */
+    overflow-y: auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(60vh, 1fr) auto auto auto;
+    grid-template-areas:
+      "railL feed railR"
+      "railL left railR"
+      "railL pack railR"
+      "railL map  railR";
+  }
+  .splitter { display: none; }
+  .side-left .scroll, .pack .scroll { max-height: 34vh; }
+  .map { min-height: 40vh; }
+}
+
+/* POI name tags and edge arrows (js/viewer/poi-hud.js). Same layer the
+   viewer page has, in this page's palette; it never takes the pointer, so
+   dragging the map through a tag still drags the map. */
+.poi-hud { position: absolute; inset: 7px; z-index: 2; overflow: hidden; pointer-events: none; }
+/* Edge arrows start above the movement-speed badge; poi-hud.js reads this
+   padding as the edge, and steps them clear of the ground readout, the
+   prompt and the compass itself. */
+.poi-hud { padding-bottom: 32px; }
+
+/* A dropped item's mark (js/viewer/ground-item-hud.js): a small, static
+   asterisk -- deliberately none of poi-hud's wayfinding (no name, no edge
+   arrow, nothing off-screen). Legible up close without reading as
+   something worth a special trip from across the map. */
+.ground-item-hud { position: absolute; inset: 7px; z-index: 2; overflow: hidden; pointer-events: none; }
+/* Marks drawn over the map -- place tags and rings, waysides, dropped
+   items, the walk's goal, room names, the speed badge -- and the map's own
+   edge keep the thin stroke; --rule (chat.css) is the interface's frames. */
+.viewer-stage::after, .goal-hud, .room-tooltip, .ground-item-hud,
+.wayside-hud, .poi-hud, .room-labels, .move-speed { --rule: 2px; }
+/* Where a walk will stop (js/viewer/goal-hud.js): a still square outline
+   with a square dot at its middle. The accent colour, so it is never taken
+   for the white trail behind the player. Its layer comes first in the
+   stage, so POI tags and the other marks draw over it. */
+.goal-hud { position: absolute; inset: 7px; z-index: 2; overflow: hidden; pointer-events: none; }
+.travel-goal {
+  position: absolute; top: 0; left: 0; width: 16px; height: 16px; box-sizing: border-box;
+  border: var(--rule) solid var(--accent);
+}
+.travel-goal::before {
+  content: ""; position: absolute; top: 50%; left: 50%;
+  width: 6px; height: 6px; transform: translate(-50%, -50%); background: var(--accent);
+}
+.ground-item-mark {
+  position: absolute; top: 0; left: 0;
+  color: var(--muted); font-size: 15px; line-height: 1;
+  opacity: .75;
+}
+
+/* A wayside (js/viewer/wayside-hud.js): a small bright "?" on a dark
+   chip, so it reads on sand and snow alike; once reached, a small ring.
+   The POI blue (POI_COLOR, markers/markers.js), the place tags' colour.
+   Under the place tags, like the item marks, and smaller than them: a
+   wayside is a small find, not a place. */
+.wayside-hud { position: absolute; inset: 7px; z-index: 2; overflow: hidden; pointer-events: none; }
+.wayside-mark {
+  --wayside: rgb(202, 253, 251);
+  position: absolute; top: 0; left: 0;
+  padding: 3px 3px 1px; border: var(--rule) solid var(--wayside); border-radius: 2px;
+  background: rgba(var(--well-rgb), .85); color: var(--wayside);
+  font-size: 14px; line-height: 1.1;
+}
+/* Found (reached): a small blue ring, the far POI tag's circle (.poi-tag-ring)
+   shrunk, dark-filled and dark-edged so it reads on any ground. Half the
+   block it stands on as drawn (--block-px, wayside-hud.js), never under
+   12px, never over 40px. */
+.wayside-mark.wayside-visited {
+  --ring: clamp(12px, calc(var(--block-px, 0px) * .5), 40px);
+  width: var(--ring); height: var(--ring); box-sizing: border-box; padding: 0;
+  border: max(var(--rule), calc(var(--ring) * .16)) solid var(--wayside); border-radius: 50%;
+  background: rgba(var(--well-rgb), .85);
+  box-shadow: 0 0 0 1px #000;
+}
+
+.poi-tag {
+  position: absolute; top: 0; left: 0;
+  display: flex; align-items: center; gap: 6px;
+  padding: 2px 7px; border: var(--rule) solid var(--poi-color, var(--accent)); border-left-width: var(--rule);
+  border-radius: 2px; background: rgba(var(--well-rgb), .85); color: var(--text);
+  font-size: 16px; line-height: 1.3; letter-spacing: .06em; text-transform: uppercase;
+  will-change: transform;
+}
+/* display: flex above would otherwise beat the hidden attribute poi-hud.js sets. */
+.poi-tag[hidden] { display: none; }
+.poi-tag .poi-tag-name { max-width: 200px; white-space: normal; text-align: center; }
+/* A named tag is a card: the name on top, a thin rule, then difficulty,
+   hostility and level, each a whole line that is never broken -- the card
+   widens to the longest of them. */
+.poi-tag:not(.poi-tag-edge) {
+  flex-wrap: wrap; justify-content: center; max-width: 320px;
+  gap: 0 6px; padding: 5px 8px;
+}
+.poi-tag:not(.poi-tag-edge) .poi-tag-name { flex-basis: 100%; }
+.poi-tag:not(.poi-tag-edge) .poi-tag-danger,
+.poi-tag:not(.poi-tag-edge) .poi-tag-level { flex-basis: 100%; white-space: nowrap; }
+/* The rule takes a whole flex row (basis 100%) but draws only 80% of it. */
+.poi-tag .poi-tag-flourish {
+  flex-basis: 100%; height: 1px; margin: 4px 10%;
+  background: var(--poi-color, var(--accent)); opacity: .6;
+}
+/* Near or far, a tag on the map is only its name (or ring) until hovered:
+   the full card standing over a POI the player is next to covered the very
+   ground around it. Hovering takes the pointer (poi-hud as a whole never
+   does -- see above) and expands the card; moving off shrinks it back. */
+/* Presses and the wheel are handed on to the map (poi-hud.js), so a drag
+   that starts on a tag pans; it must not also select the tag's text. */
+.poi-tag:not(.poi-tag-edge) { pointer-events: auto; cursor: default; user-select: none; }
+.poi-tag:not(.poi-tag-edge):is(:hover, .poi-tag-lit) { z-index: 2; }
+/* A hovered card is what the player is reading, so the whole layer rises
+   over the readouts (ground, compass: z-index 3) while it is open. */
+.poi-hud:has(.poi-tag:not(.poi-tag-edge):is(:hover, .poi-tag-lit)) { z-index: 4; }
+/* Zoomed far out every tag on the map -- name, ring, hovered card -- shrinks
+   with the map (main.js sets --icon-scale on the stage), about the foot it
+   stands on. */
+.poi-tag:not(.poi-tag-edge) { transform-origin: 50% 100%; }
+/* A shrunk ring is a speck, and its hovered card can be smaller than the
+   ring was, leaving the pointer outside it -- unhovered, it is a ring again,
+   under the pointer, and it flickers. This keeps a 20px target on screen at
+   its foot whatever the scale (divided by it, which the scale undoes). */
+.poi-tag-far:not(.poi-tag-edge)::before {
+  content: ""; position: absolute; bottom: 0; left: 50%;
+  width: calc(20px / var(--icon-scale, 1)); height: calc(20px / var(--icon-scale, 1));
+  transform: translateX(-50%);
+}
+.poi-tag .poi-tag-flourish { display: none; }
+.poi-tag:not(.poi-tag-edge):is(:hover, .poi-tag-lit) .poi-tag-flourish[data-show] { display: block; }
+.poi-tag .poi-tag-arrow {
+  display: none; color: var(--poi-color, var(--accent));
+  font-size: 13px; line-height: 1; transform-origin: 50% 50%;
+}
+.poi-tag .poi-tag-distance:empty { display: none; }
+.poi-tag .poi-tag-level:empty, .poi-tag .poi-tag-danger:empty { display: none; }
+.poi-tag .poi-tag-level { color: var(--muted); font-variant-numeric: tabular-nums; }
+.poi-tag .poi-tag-danger { font-weight: bold; color: var(--dim); }
+.poi-tag .poi-tag-danger[data-danger="3"] { color: var(--accent); }
+.poi-tag .poi-tag-danger[data-danger="4"] { color: var(--warn); }
+.poi-tag .poi-tag-danger[data-danger="5"] { color: var(--bad); }
+.poi-tag .poi-tag-danger, .poi-tag .poi-tag-level { display: none; }
+.poi-tag:not(.poi-tag-edge):is(:hover, .poi-tag-lit) .poi-tag-danger:not(:empty),
+.poi-tag:not(.poi-tag-edge):is(:hover, .poi-tag-lit) .poi-tag-level:not(:empty) { display: inline; }
+/* Far from the player, only a pointer: a hollow ring over the pillar, or the
+   arrow and distance at the edge. Hovering the ring expands the full card,
+   name included, same as hovering a near tag's name. */
+.poi-tag-far .poi-tag-name { display: none; }
+.poi-tag-far:not(.poi-tag-edge) { padding: 3px; border-left-width: var(--rule); }
+.poi-tag-far:not(.poi-tag-edge):is(:hover, .poi-tag-lit) { padding: 5px 8px; border-left-width: var(--rule); }
+/* A far place's icon is a ring round its little circle, not a square; a
+   city's battlement keeps its box. Hovered, it opens to the square card. */
+.poi-tag-far:not(.poi-tag-edge, :hover, .poi-tag-lit):has(.poi-tag-ring:not(.poi-tag-keep)) { border-radius: 50%; }
+.poi-tag .poi-tag-ring { display: none; }
+.poi-tag-far:not(.poi-tag-edge) .poi-tag-ring {
+  display: block; width: 10px; height: 10px; box-sizing: border-box;
+  border: var(--rule) solid var(--poi-color, var(--accent)); border-radius: 50%;
+}
+/* A large place's battlement (poi-hud.js): the ring's line, drawn round
+   three merlons instead of a circle. */
+.poi-tag-far:not(.poi-tag-edge) .poi-tag-ring.poi-tag-keep {
+  width: 19px; height: 12px; border: none; border-radius: 0;
+}
+.poi-tag-keep svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.poi-tag-keep path { fill: none; stroke: var(--poi-color, var(--accent)); stroke-width: 2; }
+.poi-tag-far:not(.poi-tag-edge):is(:hover, .poi-tag-lit) .poi-tag-ring { display: none; }
+.poi-tag-far:not(.poi-tag-edge):is(:hover, .poi-tag-lit) .poi-tag-name { display: block; }
+.poi-tag-edge .poi-tag-arrow { display: inline-block; }
+/* The plumb bob over a zoomed-out player (poi-hud.js): a rounded pixel-art
+   teardrop, two CSS pixels per pixel, its point at the element's origin,
+   outlined in black so it reads on pale ground. Never takes the pointer. */
+.player-bob {
+  position: absolute; top: 0; left: 0; width: 0; height: 0;
+  pointer-events: none; z-index: 3; will-change: transform;
+}
+.player-bob[hidden] { display: none; }
+.player-bob svg {
+  position: absolute; left: -9px; bottom: 0; width: 18px; height: 24px; overflow: visible;
+}
+.player-bob .bob-line { fill: #000; }
+.player-bob .bob-fill { fill: var(--poi-color); }
+.player-bob .bob-glint { fill: #fff6c8; }
+/* Edge tags shrink with distance: poi-hud.js sets --edge-size per tag. They
+   draw under the tags of places on screen, which are what the player is
+   looking at. */
+.poi-tag:not(.poi-tag-edge) { z-index: 1; }
+.poi-tag-edge {
+  z-index: 0; border-left-width: var(--rule); background: rgba(var(--well-rgb), .92);
+  font-size: var(--edge-size, 14px); padding: .1em .4em; gap: .35em;
+}
+.poi-tag-edge .poi-tag-arrow { font-size: .8em; }
+/* An edge tag only says a place lies that way and how far: never its name,
+   near or far. Hover the place itself on screen to read it. */
+.poi-tag-edge .poi-tag-name { display: none; }
+.poi-tag-edge .poi-tag-distance { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* --- the turn preview (static/js/game/preview.js) ----------------------------
+   How a message was read, between the story and the command box, until the
+   player says Go. Bright: it is the one thing on the page waiting for them. */
+.turn-preview {
+  padding: 10px 14px; border-top: var(--rule) solid var(--accent);
+  background: var(--panel-2); color: var(--text); font-size: 18px;
+}
+.turn-preview[hidden] { display: none; }
+.turn-preview .preview-title { color: var(--accent); text-transform: uppercase; letter-spacing: .12em; }
+.turn-preview .preview-beat { margin-top: 6px; }
+.turn-preview .preview-head { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.turn-preview .preview-phrase { color: var(--muted); }
+.turn-preview .preview-command { color: var(--readout); }
+.turn-preview .preview-how, .turn-preview .preview-roll { padding-left: 2ch; }
+.turn-preview .preview-roll { color: var(--warn); }
+.turn-preview .preview-roll.sure { color: var(--text); }
+.turn-preview .preview-refused { padding-left: 2ch; color: var(--bad); }
+.turn-preview .preview-buttons { display: flex; gap: 10px; margin-top: 10px; }
+/* The three-stop preview setting, in the settings menu: its name, a short
+   slider, and the value in a chip like the page's others. The chip comes
+   last, so a longer value never moves the slider. */
+.preview-mode { cursor: pointer; }
+.preview-mode .chip { font-size: 12px; padding: 1px 6px; letter-spacing: .02em; }
+/* Short and thick, with a notch at each of its three stops (step 1 makes it
+   snap to them). The notches are three spans under the input, rounded like
+   the rest: one flush with each end of the bar and one in the middle.
+   Shorter than the thumb, so it covers the one it is on. */
+.preview-slider { position: relative; display: block; width: 72px; height: 22px; }
+.preview-slider .notch {
+  position: absolute; top: 2px; width: 6px; height: 18px;
+  border-radius: 3px; background: var(--line);
+}
+.preview-slider .notch:nth-child(1) { left: 0; }
+.preview-slider .notch:nth-child(2) { left: calc(50% - 3px); }
+.preview-slider .notch:nth-child(3) { right: 0; }
+.preview-mode input {
+  position: relative; display: block;
+  width: 100%; height: 100%; margin: 0; cursor: pointer;
+  -webkit-appearance: none; appearance: none; background: transparent;
+}
+.preview-mode input:focus-visible { outline: none; }
+.preview-mode input::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--line); }
+.preview-mode input::-webkit-slider-thumb {
+  width: 16px; height: 22px; margin-top: -7px;
+  border: var(--rule) solid var(--accent); border-radius: 5px; background: var(--accent);
+  -webkit-appearance: none; appearance: none;
+}
+.preview-mode input::-moz-range-track { height: 8px; border-radius: 4px; background: var(--line); }
+.preview-mode input::-moz-range-thumb {
+  width: 16px; height: 22px; box-sizing: border-box;
+  border: var(--rule) solid var(--accent); border-radius: 5px; background: var(--accent);
+}
+/* The narration-length number, three characters wide. */
+#verbosity {
+  width: 4.5em; padding: 3px 0; text-align: center;
+  font: inherit; color: var(--text); background: var(--panel-2);
+  border: var(--rule) solid var(--line);
+}
+#verbosity:focus { outline: none; border-color: var(--accent); }
+
+/* --- the journal (static/js/game/panel.js) -----------------------------------
+   A writing box at the top, the entries below it, newest first. The page
+   itself is the scroller (.panel-page), so the list scrolls under the box. */
+.journal-form { display: grid; gap: 6px; margin-bottom: 12px; }
+.journal-stamp { min-height: 1.3em; color: var(--accent); font-size: 16px; }
+.journal-input {
+  width: 100%; box-sizing: border-box; resize: vertical; padding: 6px 8px;
+  background: var(--panel-2); color: var(--text); border: var(--rule) solid var(--line);
+  font: inherit; line-height: 1.5;
+}
+.journal-input:focus { outline: none; border-color: var(--accent); }
+.journal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.journal-hint { color: var(--muted); font-size: 16px; }
+.journal-save {
+  padding: 3px 14px; background: var(--panel-2); color: var(--text);
+  border: var(--rule) solid var(--accent); font: inherit; cursor: pointer;
+}
+.journal-save:hover, .journal-save:focus-visible { background: none; color: var(--accent); border-color: var(--accent); }
+.journal-save:disabled { opacity: .5; cursor: default; }
+.journal-entries { list-style: none; margin: 0; padding: 0; }
+.journal-entry { padding: 6px 0 8px; border-top: var(--rule) solid var(--line); }
+.journal-entry-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.journal-when { color: var(--accent); font-size: 16px; }
+.journal-text { margin: 4px 0 0; color: var(--text); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* --- facts (static/js/game/panel.js's renderFacts) -----------------------
+
+   Two sub-tabs drawn like the pack's, then plain bullets: a fact's name lit,
+   its words in running text, and who said it and when on a quieter line
+   under it. People are a name and a regard chip, with their facts and
+   memories under them; the ones met elsewhere fold shut until clicked. */
+.fact-tabs { margin-bottom: 10px; }
+.fact-search {
+  width: 100%; box-sizing: border-box; margin: 0 0 4px; padding: 5px 8px;
+  background: var(--panel-2); color: var(--text); border: var(--rule) solid var(--line);
+  font: inherit;
+}
+.fact-search:focus { outline: none; border-color: var(--accent); }
+.fact-list { list-style: disc; margin: 0 0 8px; padding-left: 20px; }
+.fact { margin: 0 0 6px; color: var(--text); line-height: 1.5; overflow-wrap: anywhere; }
+.fact::marker { color: var(--accent); }
+.fact-name { color: var(--accent); font-weight: bold; }
+.fact-meta { color: var(--muted); font-size: 16px; }
+.fact-empty { list-style: none; color: var(--dim); }
+.fact-person { padding: 4px 0 2px; border-top: var(--rule) solid var(--line); }
+.fact-person:first-of-type { border-top: none; }
+.fact-person-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; width: 100%;
+  margin: 2px 0 4px; padding: 0; background: none; border: none; text-align: left;
+  color: var(--text); font: inherit; font-weight: bold;
+  /* A button here (a person met elsewhere, folded) must read the same as the
+     plain heading of somebody here now, not as the page's capitalised buttons. */
+  text-transform: none; letter-spacing: normal; font-style: normal;
+}
+button.fact-person-head { cursor: pointer; }
+button.fact-person-head:hover { background: none; }
+button.fact-person-head:hover .fact-person-name, button.fact-person-head:focus-visible .fact-person-name { color: var(--accent); }
+.fact-caret { color: var(--accent); width: 1ch; }
+.chip-warm { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* --- the loot window (static/js/game/loot.js) ----------------------------- */
+
+/* Over the whole page while it is up: nothing under it takes a click. */
+.loot-blocker { position: fixed; inset: 0; z-index: 900; background: rgba(0, 0, 0, .45); }
+.loot-window {
+  position: fixed; z-index: 901; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--panel); border: var(--rule) solid var(--accent); color: var(--text);
+  box-shadow: 0 0 24px var(--glow); outline: none; font-size: 16px;
+}
+.loot-window[hidden], .loot-blocker[hidden] { display: none; }
+.loot-head {
+  padding: 6px 12px; color: var(--bright); letter-spacing: .08em; text-transform: uppercase;
+  border-bottom: var(--rule) solid var(--line);
+}
+/* Their card | their things | yours | your card. The cards never set the
+   height: each is laid over its column and scrolls inside it. */
+.loot-body { display: grid; grid-template-columns: 1fr 1.1fr 1.1fr 1fr; min-height: 480px; flex: 1; }
+.loot-info { position: relative; min-width: 0; border-right: var(--rule) solid var(--line); }
+.loot-info.me { border-right: 0; border-left: var(--rule) solid var(--line); }
+.loot-info-scroll { position: absolute; inset: 0; overflow-y: auto; padding: 8px 10px; }
+.loot-info-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.loot-info-name { color: var(--bright); }
+.loot-info-num { color: var(--muted); white-space: nowrap; }
+.loot-info .item-card { font-size: 15px; }
+.loot-side { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 8px 10px; overflow-y: auto; }
+.loot-side + .loot-side { border-left: var(--rule) solid var(--line); }
+.loot-title { color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .06em; }
+.loot-side.lit .loot-title { color: var(--accent); }
+.loot-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.loot-tab { padding: 0 5px; border: var(--chip-rule) solid var(--line); color: var(--muted); cursor: pointer; font-size: 14px; }
+.loot-tab.none { color: var(--dim); }
+.loot-tab.on { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+.loot-items { list-style: none; margin: 0; padding: 0; min-height: 120px; }
+/* Your categories' lists in one cell, only the lit one seen (loot.js): the
+   cell is as tall as the longest, so Tab never resizes the window. */
+.loot-stack { display: grid; }
+.loot-stack > .loot-items { grid-area: 1 / 1; }
+.loot-stack > .loot-items.unseen { visibility: hidden; }
+.loot-row {
+  display: grid; grid-template-columns: 1fr 36px 44px; gap: 6px; padding: 3px 6px; cursor: pointer;
+  border-left: var(--rule) solid transparent;
+}
+.loot-row.worn .loot-name::after { content: " *"; color: var(--muted); }
+.loot-row .loot-qty, .loot-row .loot-kg { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.loot-row.hot { border-left-color: var(--accent); background: rgba(var(--accent-rgb), .16); color: var(--bright); }
+.loot-side:not(.lit) .loot-row.hot { background: none; }
+.loot-empty { color: var(--dim); padding: 3px 6px; }
+.loot-message { padding: 4px 12px; color: var(--warn); border-top: var(--rule) solid var(--line); }
+.loot-message.quiet { color: transparent; }
+.loot-keys { padding: 4px 12px 6px; color: var(--muted); font-size: 14px; }
+/* How many of a big stack (loot.js question), over the middle of the window. */
+.loot-ask {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2;
+  padding: 14px 22px; background: var(--panel); border: var(--rule) solid var(--accent);
+  box-shadow: 0 0 24px var(--glow); text-align: center;
+}
+.loot-ask-line { color: var(--text); margin-bottom: 8px; }
+.loot-ask-n { color: var(--bright); font-size: 28px; }
+.loot-ask-of { color: var(--muted); }
+
+/* The World Lore tab's sections, folded until opened (panel.js drawWorldLore). */
+.lore-section > summary { cursor: pointer; list-style: none; }
+.lore-section > summary::-webkit-details-marker { display: none; }
+.lore-section > summary::before { content: "+ "; color: var(--dim); }
+.lore-section[open] > summary::before { content: "- "; }

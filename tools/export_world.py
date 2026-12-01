@@ -10,7 +10,8 @@ Needs an AOS2 server running (tools/drive.py start gives an isolated one on
 Writes:
     game/world/map.json       palette, biome tables, weather, window meta
     game/world/terrain.bin.gz elevation, biome, region planes (gzip)
-    game/viewer/..., game/vendor/three/...   copied verbatim from AOS2
+    game/static/...           AOS2's viewer/main.js and all it imports, its CSS
+                              and font, copied verbatim (game/map.html runs it)
 
 The window is rebased to the origin, so the piece is drawn as a small world
 of its own (width * step world units a side), with the map's edge skirts and
@@ -21,46 +22,74 @@ import argparse
 import gzip
 import json
 import os
+import re
 import shutil
 import urllib.parse
 import urllib.request
 
 SITE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# The viewer modules the site's world.js imports, and everything they import.
-# Paths relative to AOS2's static/js/. All of them depend only on three.js
-# and on each other: no server, no session, no game UI.
-VIEWER_FILES = [
-    "vendor/three/three.module.min.js",
-    "viewer/core/camera.js",
-    "viewer/core/frame.js",
-    "viewer/core/input.js",
-    "viewer/core/gfx.js",
-    "viewer/core/vertical-scale.js",
-    "viewer/local/daylight.js",
-    "viewer/markers/markers.js",
-    "viewer/terrain/blocks.js",
-    "viewer/terrain/border-lines.js",
-    "viewer/terrain/borders.js",
-    "viewer/terrain/clouds.js",
-    "viewer/terrain/levelize-client.js",
-    "viewer/terrain/levelize.js",
-    "viewer/terrain/levelize.worker.js",
-    "viewer/terrain/lod.js",
-    "viewer/terrain/pads.js",
-    "viewer/terrain/terrain.glsl.js",
-    "viewer/terrain/terrain.scene.js",
-    "viewer/terrain/textures.js",
-    "viewer/weather-layer.js",
-    "viewer/weather-mask.js",
-    "viewer/weather-sky.js",
-]
+# The game's own viewer, copied whole: viewer/main.js and every module it
+# imports (found by walking the imports, so a module the game adds later
+# comes along by itself), plus the stylesheets and font its page uses.
+# Paths relative to AOS2's static/. game/map.html runs it, unchanged.
+ENTRY = "js/viewer/main.js"
+STATIC_EXTRA = ["js/title-ocean.js", "js/title-banner.js",   # the start screen, for the homepage's hero
+                "css/chat.css", "css/game.css", "css/dungeon.css", "css/fonts.css",
+                "font/ShareTechMono-Regular.ttf"]
+IMPORT = re.compile(r"""(?:import|export)[^;]*?from\s*["']([^"']+)["']"""
+                    r"""|import\(\s*["']([^"']+)["']|new URL\(\s*["']([^"']+)["']""")
 
-# What world.js reads from /api/world/map; the rest is game-only.
+
+def viewer_files(static):
+    seen, todo = set(), [ENTRY]
+    while todo:
+        rel = todo.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        with open(os.path.join(static, rel), encoding="utf-8") as handle:
+            source = handle.read()
+        for match in IMPORT.finditer(source):
+            target = next(g for g in match.groups() if g)
+            if target.startswith("."):
+                todo.append(os.path.normpath(os.path.join(os.path.dirname(rel), target)).replace(os.sep, "/"))
+    return sorted(seen) + STATIC_EXTRA
+
+
+# What game/shim.js serves as /api/world/map; the rest is game-only.
 MAP_KEYS = [
     "palette", "palette_names", "water_names", "sea_level_names", "surfaces",
     "iso_height", "peak_height", "region_names",
 ]
+
+
+STAGE_OPEN = "<!-- game:viewer-stage -->"
+STAGE_CLOSE = "<!-- /game:viewer-stage -->"
+
+
+def copy_stage(template, page):
+    """The game page's map stage (the canvas and every HUD layer main.js looks
+    up by id), copied from templates/game.html into game/map.html between its
+    markers: the <div class="viewer-stage"> element, whole."""
+    with open(template, encoding="utf-8") as handle:
+        source = handle.read()
+    start = source.index('<div class="viewer-stage')
+    depth, at = 0, start
+    tag = re.compile(r"<(/?)div\b")
+    for match in tag.finditer(source, start):
+        depth += -1 if match.group(1) else 1
+        if depth == 0:
+            at = source.index(">", match.end()) + 1
+            break
+    stage = source[start:at]
+    with open(page, encoding="utf-8") as handle:
+        html = handle.read()
+    head, rest = html.split(STAGE_OPEN, 1)
+    _, tail = rest.split(STAGE_CLOSE, 1)
+    indent = head[head.rindex("\n") + 1:]
+    with open(page, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(f"{head}{STAGE_OPEN}\n{indent}{stage}\n{indent}{STAGE_CLOSE}{tail}")
 
 
 def get(url):
@@ -87,12 +116,16 @@ def main():
     args = parser.parse_args()
 
     out = os.path.join(SITE, "game")
-    static_js = os.path.join(args.aos2, "static", "js")
-    for rel in VIEWER_FILES:
-        dest = os.path.join(out, rel)
+    static = os.path.join(args.aos2, "static")
+    code = os.path.join(out, "static")
+    shutil.rmtree(code, ignore_errors=True)
+    files = viewer_files(static)
+    for rel in files:
+        dest = os.path.join(code, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copyfile(os.path.join(static_js, rel), dest)
-    print(f"copied {len(VIEWER_FILES)} viewer files from {static_js}")
+        shutil.copyfile(os.path.join(static, rel), dest)
+    print(f"copied {len(files)} files from {static}")
+    copy_stage(os.path.join(args.aos2, "templates", "game.html"), os.path.join(out, "map.html"))
     if args.code_only:
         return
 

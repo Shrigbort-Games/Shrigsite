@@ -1,0 +1,38 @@
+/* Every @font-face in the project, in one place.
+
+   Font files live in static/font/ (bundled whole by packaging/aos2.spec, so a
+   new file ships with the desktop build without touching the spec). Every
+   page links this file instead of declaring faces of its own, so a face
+   declared here is available to the game page, the viewer and the rules
+   console at once.
+
+   To add a font:
+     1. Drop the file in static/font/
+     2. Add an @font-face block below
+     3. Use the family name in a font: / font-family: rule
+
+   Paths are relative to this file (static/css/), hence ../font/. */
+
+/* Fixedsys Excelsior: a bitmap face, so it is only crisp at its design size
+   and whole multiples of it (16px, 32px). Sizes are left as they were and the
+   browser hints it down rather than every rule being retuned -- if something
+   reads mushy, move it to 16px rather than to 15. */
+@font-face {
+  font-family: "Fixedsys Excelsior";
+  /* TEMPORARY FONT SWAP -- trying Share Tech Mono in its place. Every
+     font-family rule in the project names "Fixedsys Excelsior", so the swap
+     is this one src line instead of an edit in game.css and chat.css.
+     TO REVERT: uncomment the line of the face wanted, delete the Share Tech
+     Mono line, delete this comment. */
+  /* src: url("../font/FSEX302.ttf") format("truetype"); */
+  /* src: url("../font/VT323-Regular.ttf") format("truetype"); */
+  src: url("../font/ShareTechMono-Regular.ttf") format("truetype");
+  font-weight: normal;
+  font-style: normal;
+  font-display: block;
+}
+
+/* The face has no bold, so a font-weight: bold rule made the browser fake one
+   by smearing every glyph a pixel wider. Thin strokes everywhere: bold rules
+   now draw the regular face. */
+*, *::before, *::after { font-synthesis: none; }

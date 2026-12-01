@@ -9,12 +9,17 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="Age of Shrigbort 2">
   <meta property="og:description" content="Say anything. Roll for it. A narrated RPG where the world is written as you play and the dice are real.">
-  <meta property="og:image" content="/assets/title.png">
+  <meta property="og:image" content="/assets/og-title.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The Age of Shrigbort 2 title screen: the name run through by a sword, over a sea of narrated text.">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="/assets/og-title.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000801'/%3E%3Crect x='2' y='2' width='28' height='28' fill='none' stroke='%239dffb5' stroke-width='2'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' fill='%23d2ff6a' text-anchor='middle'%3E2%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/game/static/css/fonts.css">
   <style>
     :root {
       --bg: #000801;
@@ -58,30 +63,25 @@
     nav ul a:hover { color: var(--accent); }
     @media (max-width: 640px) { nav ul { display: none; } }
 
-    /* ---------- hero ---------- */
-    .hero { position: relative; height: 100vh; height: 100svh; min-height: 560px; max-height: 1100px; overflow: hidden; background: var(--sky); }
+    /* ---------- hero: the game's start screen (AOS2 templates/start.html) ---------- */
+    /* The sea and the title are the game's own (game/static/js/title-ocean.js,
+       title-banner.js, unchanged). The sea sizes itself to the window, so the
+       hero is exactly one window. */
+    .hero { position: relative; height: 100vh; overflow: hidden; background: #000; }
     #ocean { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: pan-y; }
-    .hero-title {
-      position: absolute; top: 14%; left: 0; right: 0; z-index: 1;
-      text-align: center; pointer-events: none; padding: 0 16px;
+    .hero h1 {
+      position: absolute; top: 13vh; left: 0; right: 0; z-index: 1;
+      margin: 0; font-size: 16px; font-weight: normal; text-align: center; pointer-events: none;
     }
-    h1 {
-      margin: 0;
-      font-family: "Share Tech Mono", monospace; font-weight: normal;
-      font-size: clamp(36px, 7vw, 84px); letter-spacing: 4px; line-height: 1.1;
-      color: #e2fff0;
-      text-shadow:
-        0 0 12px rgba(93, 255, 166, .55),
-        2px 2px 0 #5dffa6, 4px 4px 0 #3fbf7f, 6px 6px 0 #2a7a54, 8px 8px 0 #0d2a1c;
-    }
-    h1 .two { color: var(--warn); }
-    .tagline { margin: 22px 0 0; color: var(--accent); font-size: clamp(15px, 2vw, 20px); letter-spacing: 1px; }
+    .hero h1 .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .hero h1 .banner { display: inline-block; max-width: 98vw; height: auto; image-rendering: pixelated; }
     .hero-box {
-      position: absolute; z-index: 1; left: 50%; top: 66%; transform: translate(-50%, -50%);
-      width: min(380px, calc(100% - 32px));
-      display: flex; flex-direction: column; gap: 12px; padding: 22px;
+      position: absolute; z-index: 1; left: 50%; top: 58vh; transform: translate(-50%, -50%);
+      width: min(300px, calc(100% - 32px));
+      display: flex; flex-direction: column; gap: 12px; padding: 24px;
       background: #000; border: 2px solid var(--accent);
     }
+    .tagline { margin: 0 0 4px; color: var(--accent); font-size: 15px; text-align: center; }
     .btn {
       display: block; text-align: center; text-decoration: none;
       font: inherit; font-size: 16px; padding: 10px 12px;
@@ -109,103 +109,32 @@
     .pull cite { display: block; margin-top: 10px; color: var(--muted); font-style: normal; font-size: 14px; }
     @media (max-width: 820px) { .pitch-grid { grid-template-columns: 1fr; gap: 32px; } }
 
-    /* transcript */
-    .term { border: 2px solid var(--line); background: var(--panel); margin-top: 32px; }
-    .tabs { display: flex; flex-wrap: wrap; border-bottom: 2px solid var(--line); }
-    .tabs button {
-      font: inherit; font-size: 14px; letter-spacing: 2px; text-transform: uppercase;
-      background: none; border: 0; border-right: 2px solid var(--line);
-      color: var(--muted); padding: 12px 18px; cursor: pointer;
-    }
-    .tabs button[aria-selected="true"] { color: #000; background: var(--accent); }
-    .tabs button:hover:not([aria-selected="true"]) { color: var(--accent); }
-    .log { padding: 22px 26px; min-height: 360px; font-size: 16px; }
-    .log[hidden] { display: none; }
-    .log p { margin: 0 0 14px; }
-    .log .you { color: var(--warn); }
-    .log .you::before { content: "> "; color: var(--muted); }
-    .log .roll { color: var(--roll); margin: 0 0 2px; }
-    .log .fx { color: var(--bright); margin: 0 0 2px; }
-    .log .sys { color: var(--muted); }
-    .log .gap { margin-top: 14px; }
-    .term-input { display: flex; gap: 10px; padding: 12px; border-top: 2px solid var(--line); }
-    .term-input span { flex: 1; border: 2px solid var(--line); padding: 8px 12px; color: var(--muted); }
-    .term-input span::after { content: "_"; animation: blink 1s steps(1) infinite; color: var(--accent); }
-    .term-input b { font-weight: normal; border: 2px solid var(--accent); color: var(--accent); padding: 8px 14px; letter-spacing: 2px; }
-    @keyframes blink { 50% { opacity: 0; } }
-    @media (max-width: 640px) { .log { padding: 16px; font-size: 15px; } .tabs button { padding: 10px 12px; font-size: 12px; } }
-    .caption { color: var(--muted); font-size: 14px; margin-top: 12px; }
-
-    /* features */
-    .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; background: var(--line); border: 2px solid var(--line); margin-top: 32px; }
-    .feature { background: var(--panel); padding: 28px; }
-    .feature .glyph { font-family: "VT323", monospace; font-size: 34px; color: var(--bright); line-height: 1; margin-bottom: 14px; }
-    .feature p { margin: 0; color: #b9e6c1; font-size: 15px; }
-    @media (max-width: 900px) { .features { grid-template-columns: 1fr 1fr; } }
-    @media (max-width: 600px) { .features { grid-template-columns: 1fr; } }
-
     figure { margin: 0; border: 2px solid var(--line); background: var(--panel); }
     figcaption { padding: 12px 14px; color: var(--muted); font-size: 14px; border-top: 2px solid var(--line); }
     .world-view { margin-top: 32px; }
     .world-stage { position: relative; aspect-ratio: 16 / 9; background: #000; overflow: hidden; }
-    .world-stage video, .world-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .world-stage video, .world-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border: 0; }
     .world-stage video { object-fit: cover; image-rendering: pixelated; }
-    .world-stage canvas { visibility: hidden; cursor: grab; touch-action: pan-y; outline: none; }
-    .world-stage canvas:active { cursor: grabbing; }
-    .world-stage.live canvas { visibility: visible; }
+    .world-stage iframe { visibility: hidden; }
+    .world-stage.live iframe { visibility: visible; }
     .world-stage.live video { display: none; }
-    .world-hint {
-      position: absolute; left: 12px; bottom: 12px; margin: 0; padding: 4px 10px;
-      background: #000c; color: var(--muted); font-size: 13px; pointer-events: none;
-      opacity: 0; transition: opacity .4s;
-    }
-    .world-stage.live .world-hint { opacity: 1; }
-    .world-tint { position: absolute; top: 12px; left: 12px; display: none; }
-    .world-tint button {
+    .world-bar { display: none; align-items: center; gap: 12px; padding: 10px 14px; border-top: 2px solid var(--line); }
+    .world-view.live .world-bar { display: flex; }
+    .world-hint { margin: 0 auto 0 0; color: var(--muted); font-size: 13px; }
+    .world-tint { display: flex; }
+    .world-tint button, .world-c {
       font: inherit; font-size: 13px; letter-spacing: 1px; padding: 6px 12px; cursor: pointer;
-      background: #000c; color: var(--accent); border: 2px solid var(--accent);
+      background: #000; color: var(--accent); border: 2px solid var(--accent);
     }
     .world-tint button + button { border-left: 0; }
-    .world-tint button[aria-pressed="true"] { background: var(--accent); color: #000; }
-    .world-stage.live .world-tint { display: flex; }
-    .world-tags { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
-    .world-tint, .world-c, .world-hint { z-index: 2; }
-    .world-tag {
-      position: absolute; left: 0; top: 0; white-space: nowrap;
-      padding: 2px 7px; font-size: 12px; letter-spacing: 1px;
-      background: #000c; color: var(--accent); border: 1px solid var(--line);
-    }
-    .world-tag.large { font-size: 14px; color: var(--warn); border-color: var(--warn); }
-    .world-tag[hidden] { display: none; }
-    .world-c {
-      position: absolute; top: 12px; right: 12px; display: none;
-      width: 40px; height: 40px; font: inherit; font-size: 18px;
-      background: #000c; color: var(--accent); border: 2px solid var(--accent); cursor: pointer;
-    }
-    .world-c:hover, .world-c:focus-visible { background: var(--accent); color: #000; outline: none; }
-    .world-stage.live .world-c { display: block; }
-    .world-stage.live:has(canvas.engaged) .world-hint { opacity: 0; }
+    .world-tint button[aria-pressed="true"], .world-c:hover, .world-c:focus-visible { background: var(--accent); color: #000; outline: none; }
     @media (max-width: 640px) {
       .world-stage { aspect-ratio: 4 / 3; } .world-hint { display: none; }
-      .world-tag { font-size: 10px; padding: 1px 4px; } .world-tag.large { font-size: 11px; }
     }
 
-    /* press */
-    .press-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 32px; }
-    dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 10px 24px; }
-    dt { color: var(--muted); text-transform: uppercase; letter-spacing: 2px; font-size: 13px; padding-top: 3px; }
-    dd { margin: 0; }
-    .copy-block { border: 2px solid var(--line); padding: 18px 20px; margin-bottom: 18px; position: relative; }
-    .copy-block p { margin: 0; }
-    .copy-block .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
-    .copy-block button { font: inherit; font-size: 12px; letter-spacing: 1px; background: none; color: var(--accent); border: 1px solid var(--accent); padding: 2px 8px; cursor: pointer; }
-    .copy-block button:hover { background: var(--accent); color: #000; }
-    .downloads { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
-    .downloads .btn { font-size: 14px; }
-    @media (max-width: 820px) { .press-grid { grid-template-columns: 1fr; } }
-
     footer { border-top: 2px solid var(--line); padding: 40px 0 56px; color: var(--muted); font-size: 14px; }
-    footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
+    footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 16px; }
+    footer .contact { font-size: 17px; }
     footer strong { color: var(--accent); font-weight: normal; letter-spacing: 2px; text-transform: uppercase; }
   </style>
 </head>
@@ -215,21 +144,17 @@
     <ul>
       <li><a href="#game">The game</a></li>
       <li><a href="#world">World</a></li>
-      <li><a href="#play">Play log</a></li>
-      <li><a href="#features">Features</a></li>
-      <li><a href="#press">Press kit</a></li>
+      <li><a href="#contact">Contact</a></li>
     </ul>
   </nav>
 
   <header class="hero" id="top">
     <canvas id="ocean" aria-hidden="true"></canvas>
-    <div class="hero-title">
-      <h1>Age of Shrigbort <span class="two">2</span></h1>
-      <p class="tagline">Say anything. Roll for it. The world writes itself around you.</p>
-    </div>
+    <h1><span class="name">Age of Shrigbort 2</span></h1>
     <div class="hero-box">
-      <a class="btn primary" href="#play">See a turn played</a>
-      <a class="btn" href="#press">Press kit</a>
+      <p class="tagline">Say anything. Roll for it.</p>
+      <a class="btn primary" href="#world">See the world</a>
+      <a class="btn" href="mailto:shrigbortstudios@proton.me">Contact us</a>
     </div>
     <p class="hint">Every word on that sea was narrated in a real playthrough. Click the water.</p>
   </header>
@@ -261,162 +186,35 @@
                    aria-label="Slow orbit over generated voxel hills, with snow falling on the highlands.">
               <source src="/assets/world.mp4" type="video/mp4">
             </video>
-            <canvas id="world-canvas" tabindex="0"
-                    aria-label="Live 3D map from the game's world viewer: the city of Zourbylais and the places around it, with light fog over the highlands. Drag to pan, right-drag to rotate."></canvas>
+            <!-- The game's own map pane (game/map.html): its viewer/main.js, unchanged. -->
+            <iframe id="world-frame" title="Live 3D map from the game's world viewer: the city of Zourbylais and the places around it, with light fog over the highlands."
+                    loading="lazy"></iframe>
+          </div>
+          <div class="world-bar">
+            <p class="world-hint" id="world-hint">Drag to pan · right-drag to rotate · click, then scroll to zoom · arrows to walk · C to snap back</p>
             <div class="world-tint" role="group" aria-label="Map colour">
               <button type="button" data-tinted="false" aria-pressed="true">Full color</button>
               <button type="button" data-tinted="true" aria-pressed="false">Tinted</button>
             </div>
-            <p class="world-hint" id="world-hint">Drag to pan · right-drag to rotate · click, then scroll to zoom · C to snap back</p>
-            <button class="world-c" id="world-c" type="button" title="C: snap back to the resting view, as in the game">C</button>
+            <button class="world-c" id="world-c" type="button" title="C: back onto the player, as in the game">C</button>
           </div>
           <figcaption id="world-caption">Rendered in-engine, not mocked up. Captured from the game's world viewer.</figcaption>
         </figure>
       </div>
     </section>
 
-    <section id="play">
-      <div class="wrap">
-        <p class="kicker">Play log</p>
-        <h2>Real turns from real playtests.</h2>
-        <p class="lede">Lifted from playtest transcripts, trimmed for length and lightly tidied. Blue lines are dice. Green lines are rulings. The rest is the narrator.</p>
-
-        <div class="term">
-          <div class="tabs" role="tablist">
-            <button role="tab" aria-selected="true" aria-controls="log-talk" id="tab-talk">Talk it down</button>
-            <button role="tab" aria-selected="false" aria-controls="log-doll" id="tab-doll">The rag doll</button>
-            <button role="tab" aria-selected="false" aria-controls="log-rain" id="tab-rain">Call the rain</button>
-          </div>
-
-          <div class="log" id="log-talk" role="tabpanel" aria-labelledby="tab-talk">
-            <p class="you">I punch Brakka</p>
-            <p class="sys">You are in a fight. Round 1 -- Brakka Thane acts first.</p>
-            <p class="roll">⚂ Brakka Thane rolls 5 + 3 (strength 16, +3) = 8 against Adventurer's defence of 11 -- not enough.</p>
-            <p class="roll">⚂ You roll 10 + 2 (strength 14, +2) = 12 against Brakka Thane's defence of 11 -- enough.</p>
-            <p class="fx">✦ Brakka Thane loses 6 Health (30 to 24).</p>
-            <p class="gap">Brakka Thane shifts from watchful to hostile, a hard step forward and her knife tipping up under the lantern-glare; "Best keep walking," she says like a promise. She brings the knife across for a quick slash and it cuts the air wide of you. You step inside her reach and drive a bare fist into her ribs.</p>
-            <p class="you">"Yield, you daft punk!"</p>
-            <p class="roll">⚂ You roll 15 + 5 (charisma 20, +5) = 20 in a persuade against Brakka Thane -- Adventurer wins.</p>
-            <p class="fx">✦ Adventurer's persuade against Brakka Thane succeeds, crushingly.</p>
-            <p class="fx">✦ Brakka Thane gets away into The Scavenger's Stall, out of the fight.</p>
-            <p class="gap">You spit the words out sharp and low, "Yield, you daft punk!", and you put everything of a life lived hard into them.</p>
-            <p class="sys">The fight is over. +5 XP for beating Brakka Thane at a persuade.</p>
-          </div>
-
-          <div class="log" id="log-doll" role="tabpanel" aria-labelledby="tab-doll" hidden>
-            <p class="you">I pull a hair from Brakka's head and tie it around the rag doll's neck</p>
-            <p class="fx">✦ The Rag Doll is linked to Brakka Thane, by blood or hair of theirs touched to it: what is done to it now lands on them.</p>
-            <p class="gap">You loop the hair twice around the doll's neck and tie a neat, tight knot. The knot sits there firm and plain, the hair a small, accusing braid against the ragged linen, and whatever bridge that braid makes between you and Brakka settles into place like a key turned and left.</p>
-            <p class="you">I stab the rag doll with a pin</p>
-            <p class="fx">✦ Adventurer stabs the Rag Doll, and Brakka Thane feels it.</p>
-            <p class="fx">✦ Brakka Thane loses 3 Health (30 to 27).</p>
-            <p class="fx">✦ The Rag Doll comes apart: it has taken all the harsh use it can.</p>
-            <p class="fx">✦ Brakka Thane sees that Adventurer did it (d20 15 +0 wisdom = 15, needed 3).</p>
-            <p class="gap">You shove the pin through the rag doll's scalp and the world answers in someone else's throat: the doll falls apart, seams giving with a wet, small sound like a thing relieved. Pain punches the side of Brakka Thane's face, and she steadies herself, breathing through it; she looks at you then, eyes narrow, and sees that you did it.</p>
-            <p class="sys">You are in a fight.</p>
-          </div>
-
-          <div class="log" id="log-rain" role="tabpanel" aria-labelledby="tab-rain" hidden>
-            <p class="you">I raise the storm charm and make it rain</p>
-            <p class="sys">You are in a fight. Round 1 -- Brakka Thane acts first.</p>
-            <p class="roll">⚂ Brakka Thane rolls 5 + 3 (strength 16, +3) = 8 against Adventurer's defence of 11 -- not enough.</p>
-            <p class="fx">✦ Adventurer calls on the Storm Charm's Call the Weather: it turns the weather where you stand to whichever its holder asks for, until an hour of game time is up.</p>
-            <p class="fx">✦ The Storm Charm turns the weather here to rain.</p>
-            <p class="gap">Brakka's jaw tightens and her hand comes up, knife low and ready; she spits a single, hard-edged line, "I'll gut anyone who thinks they can walk past me." She swings the knife at you; the blade cuts air as her strike finds no purchase.</p>
-            <p>You lift the Storm Charm and call the weather; the charm answers you and the sky obeys: rain gathers, falling harder around you and you alone.</p>
-            <p class="sys">Round 2: your turn.</p>
-          </div>
-
-          <div class="term-input" aria-hidden="true"><span>what do you do?</span><b>SEND</b></div>
-        </div>
-      </div>
-    </section>
-
-    <section id="features">
-      <div class="wrap">
-        <p class="kicker">Features</p>
-        <h2>What's under the prose.</h2>
-        <div class="features">
-          <div class="feature">
-            <div class="glyph">&gt;_</div>
-            <h3>Say anything</h3>
-            <p>No verb menu. Punch a thug and tell them to yield, turn your sword to glass, carve ZORBLAX into a door. Your words are read once, turned into rules, and ruled on.</p>
-          </div>
-          <div class="feature">
-            <div class="glyph">⚂</div>
-            <h3>Real dice, real rules</h3>
-            <p>Every swing, persuade and lockpick is a visible roll against a visible number. Wounds, statuses and charges are tracked by an engine, not remembered by a chatbot.</p>
-          </div>
-          <div class="feature">
-            <div class="glyph">◎</div>
-            <h3>Worlds from a sentence</h3>
-            <p>"A fairy realm." "A lava planet." "Pickle-shaped island with a singing glass canyon." Describe a world and get coastlines, regions, rivers, towns and faiths to match.</p>
-          </div>
-          <div class="feature">
-            <div class="glyph">☺</div>
-            <h3>People who remember</h3>
-            <p>NPCs keep memories of what they saw you do. Start a fight and they remember who started it. Threaten someone and they stay wary of you.</p>
-          </div>
-          <div class="feature">
-            <div class="glyph">✦</div>
-            <h3>Strange, working items</h3>
-            <p>Voodoo dolls, wands that open locks, a jug that pours a bucket, a scanner that reads health. Every item power runs on the same rules as everything else.</p>
-          </div>
-          <div class="feature">
-            <div class="glyph">⇢</div>
-            <h3>A story with a shape</h3>
-            <p>Each world gets acts, arcs, an adversary and a treasure worth fighting over, laid out as a story map you can explore, and wander off from whenever you like.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-
-    <section id="press">
-      <div class="wrap">
-        <p class="kicker">Press kit</p>
-        <h2>For writers, streamers and friends.</h2>
-        <div class="press-grid">
-          <div>
-            <dl>
-              <dt>Title</dt><dd>Age of Shrigbort 2</dd>
-              <dt>Developer</dt><dd>Shrigbort Studios</dd>
-              <dt>Genre</dt><dd>Narrated tabletop-style RPG</dd>
-              <dt>Platforms</dt><dd>Windows, macOS, Linux</dd>
-              <dt>Status</dt><dd>In development</dd>
-              <dt>Players</dt><dd>Single player</dd>
-            </dl>
-            <div class="downloads">
-              <a class="btn" href="/assets/title.png" download>Title screen (PNG)</a>
-              <a class="btn" href="/assets/storymap.png" download>Story map (PNG)</a>
-              <a class="btn" href="/assets/world-still.png" download>World render (PNG)</a>
-              <a class="btn" href="/assets/world.mp4" download>World flyover (MP4)</a>
-            </div>
-          </div>
-          <div>
-            <div class="copy-block">
-              <div class="label">One line <button type="button" data-copy="c1">Copy</button></div>
-              <p id="c1">Age of Shrigbort 2 is a narrated RPG where you can say anything, the dice are real, and the world writes itself around you.</p>
-            </div>
-            <div class="copy-block">
-              <div class="label">Short blurb <button type="button" data-copy="c2">Copy</button></div>
-              <p id="c2">Age of Shrigbort 2 plays like a tabletop campaign with a narrator who never runs out of world. Type what you do in plain words; a rules engine rolls the dice, tracks every wound and grudge, and decides what is true, while the narrator describes it. Describe a world in a sentence and get its coastlines, towns, faiths and story. Talk monsters out of fights, curse enemies through rag dolls, and meet people who remember what you did.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
   </main>
 
-  <footer>
+  <footer id="contact">
     <div class="wrap">
-      <span><strong>Shrigbort Studios</strong> &nbsp;·&nbsp; Age of Shrigbort 2</span>
+      <span class="contact">Contact us: <a href="mailto:shrigbortstudios@proton.me">shrigbortstudios@proton.me</a></span>
       <span>&copy; <span id="year">2026</span> Shrigbort Studios</span>
     </div>
   </footer>
 
   <script type="module">
-    import { startOcean } from "/ocean.js";
+    import { startOcean } from "/game/static/js/title-ocean.js";
+    import { drawBanner } from "/game/static/js/title-banner.js";
 
     // Narration from real playtests: the hero's sea is made of it.
     const passages = [
@@ -441,69 +239,55 @@
       "The spring bubbles in a steady, patient rhythm and you can see, just beneath the surface, a pale stone sunk into the basin where the current bends.",
       "Panting heavily, Ulgar stops fighting and yields, dropping to one knee and looking up at you."
     ];
-    const canvas = document.getElementById("ocean");
-    document.fonts.load('32px "Share Tech Mono"').finally(() => startOcean(canvas, passages));
-
-    // Play log tabs.
-    const tabs = [...document.querySelectorAll('[role="tab"]')];
-    tabs.forEach((t) => t.addEventListener("click", () => {
-      tabs.forEach((o) => {
-        const on = o === t;
-        o.setAttribute("aria-selected", on);
-        document.getElementById(o.getAttribute("aria-controls")).hidden = !on;
-      });
-    }));
-
-    // Press-kit copy buttons.
-    document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent.trim());
-        b.textContent = "Copied";
-      } catch { b.textContent = "Select it"; }
-      setTimeout(() => (b.textContent = "Copy"), 1500);
-    }));
+    // As the game's start screen does: the title, then the sea once the
+    // game's face is in, or the glyph atlas is drawn in the fallback.
+    drawBanner(document.querySelector(".hero h1"));
+    document.fonts.load('16px "Fixedsys Excelsior"').finally(() => startOcean(document.getElementById("ocean"), passages));
 
     document.getElementById("year").textContent = new Date().getFullYear();
 
-    // The live world viewer: fetched only when its section comes near, and the
-    // video stays as the fallback if WebGL or the module fails.
+    // The live world viewer: the game's own map pane (game/map.html), loaded
+    // only when its section comes near. The video stays up until the game has
+    // drawn its first finished frame, and stays for good if it cannot.
     const stage = document.getElementById("world-stage");
-    const liveObserver = new IntersectionObserver(async ([entry]) => {
+    const frame = document.getElementById("world-frame");
+    const fallback = () => {
+      const video = document.getElementById("world-video");
+      video.poster = "/assets/world-poster.jpg";
+      video.play().catch(() => {});
+    };
+    frame.addEventListener("load", async () => {
+      const game = frame.contentWindow;
+      const drawn = await (game.__viewer?.ready ?? Promise.resolve(false)).catch(() => false);
+      if (!drawn) { fallback(); return; }
+      stage.classList.add("live");
+      stage.parentElement.classList.add("live");
+      document.getElementById("world-caption").textContent =
+        "Live: the game's own world viewer, running in your browser on a small piece of a generated world.";
+      if (matchMedia("(pointer: coarse)").matches) {
+        document.getElementById("world-hint").textContent = "Drag sideways to pan";
+      }
+      // C, as pressed on the map itself (the game's core/input.js).
+      document.getElementById("world-c").addEventListener("click", () => {
+        game.dispatchEvent(new game.KeyboardEvent("keydown", { code: "KeyC", key: "c" }));
+      });
+      // The game's teal filter switch (main.js attachTealToggle), from out here.
+      const teal = game.document.getElementById("teal-toggle");
+      const tintButtons = [...document.querySelectorAll(".world-tint button")];
+      const showTint = () => {
+        const on = teal.getAttribute("aria-pressed") === "true";
+        tintButtons.forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.tinted === "true") === on)));
+      };
+      showTint();
+      tintButtons.forEach((b) => b.addEventListener("click", () => {
+        if ((b.dataset.tinted === "true") !== (teal.getAttribute("aria-pressed") === "true")) teal.click();
+        showTint();
+      }));
+    });
+    const liveObserver = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
       liveObserver.disconnect();
-      try {
-        const { startWorld } = await import("/world.js");
-        // Full colour unless this browser picked tinted before.
-        let tinted = false;
-        try { tinted = localStorage.getItem("world.tinted") === "1"; } catch { /* default */ }
-        await startWorld(document.getElementById("world-canvas"), {
-          tinted,
-          look: new URLSearchParams(location.search).get("look") || undefined,
-          onReady({ pressC, setTinted }) {
-            stage.classList.add("live");
-            document.getElementById("world-c").addEventListener("click", pressC);
-            const tintButtons = [...stage.querySelectorAll(".world-tint button")];
-            const showTint = (on) => tintButtons.forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.tinted === "true") === on)));
-            showTint(tinted);
-            tintButtons.forEach((b) => b.addEventListener("click", () => {
-              const on = b.dataset.tinted === "true";
-              setTinted(on);
-              showTint(on);
-              try { localStorage.setItem("world.tinted", on ? "1" : "0"); } catch { /* not kept */ }
-            }));
-            document.getElementById("world-caption").textContent =
-              "Live: the game's own world viewer, running in your browser on a small piece of a generated world.";
-            if (matchMedia("(pointer: coarse)").matches) {
-              document.getElementById("world-hint").textContent = "Swipe sideways to orbit · pinch to zoom";
-            }
-          },
-        });
-      } catch (error) {
-        console.warn("live world viewer unavailable, playing the video:", error);
-        const video = document.getElementById("world-video");
-        video.poster = "/assets/world-poster.jpg";
-        video.play().catch(() => {});
-      }
+      frame.src = "/game/map.html";
     }, { rootMargin: "400px" });
     liveObserver.observe(stage);
   </script>

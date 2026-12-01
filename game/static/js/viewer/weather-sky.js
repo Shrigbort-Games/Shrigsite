@@ -1,9 +1,11 @@
 /* The sky over the map's weather (user, 2026-12-01): cloud shadows drifting
    over the ground, as dark as a weather row's `sky_shade`, and lightning
    lighting a storm's ground `lightning` times a minute (game/weather.py
-   `_particles_of`). Drawn by weather-layer.js on the same ground-hugging mesh
-   as the fog sheet, through the same region and explored masks, so it stays
-   on the world's ground and thins out at a region's edge. */
+   `_particles_of`). A row's `sky_tint` colours the shadows: red rain's
+   ground lies under a blood-red sky. Drawn by weather-layer.js on the same
+   ground-hugging mesh as the fog sheet, through the same region and
+   explored masks, so it stays on the world's ground and thins out at a
+   region's edge. */
 
 // World units: how wide a cloud's shadow is, and how fast clouds drift.
 export const CLOUD = 160;
@@ -16,19 +18,30 @@ const SHADE_STEPS = 4;
 const FLASH_MOST = 0.55;
 const FLASH_COLOR = "vec3(0.91, 0.94, 1.0)";
 
-/* The sky's fragment shader: `amountAt` (the weather layer's mask code)
-   gives the shade there; uFlashMask where lightning falls, uFlash how bright
-   it is now. Darkening and the flash are one blend: the ground darkened by
-   `dark`, then lit by `flash`. */
-export function skyFragment(maskGlsl) {
+/* The sky's fragment shaders, `part` "shade" or "flash", drawn one over the
+   other with the same uniforms; `amountAt` (the weather layer's mask code)
+   gives the shade there.
+
+   "shade" scales the ground's own colour, channel by channel (the
+   material's blend multiplies the ground by what is drawn, weather-layer.js
+   SHADE_BLEND): under a full shadow by uTint, the colour of the light
+   there, so a tint of 00 blacks a colour out and ff leaves it; black (no
+   tint) only darkens. Never above 1: a shadow never lightens the ground
+   (user, 2026-12-01: red rain glowed).
+
+   "flash" lights the ground toward the flash's colour where lightning
+   falls (uFlashMask), as bright as uFlash is now. */
+export function skyFragment(maskGlsl, part = "shade") {
   return /* glsl */`
 precision highp float;
 #define SHADE_FLOOR ${SHADE_FLOOR}
 #define SHADE_STEPS ${SHADE_STEPS}.0
 #define FLASH_MOST ${FLASH_MOST}
+#define FLASH ${part === "flash" ? 1 : 0}
 uniform vec2 uDrift;
 uniform float uCloud;
 uniform sampler2D uFlashMask;
+uniform sampler2D uTint;
 uniform float uFlash;
 in vec2 vWorld;
 out vec4 fragColor;
@@ -42,15 +55,20 @@ float noise(vec2 p) {
              mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 void main() {
+  vec2 inMask = (vWorld - uMaskBox.xy) / uMaskBox.zw;
+#if FLASH
+  float seen = textureLod(uSeen, (vWorld - uSeenBox.xy) / uSeenBox.zw, 0.0).r;
+  float flash = FLASH_MOST * uFlash * seen * textureLod(uFlashMask, inMask, 0.0).r;
+  if (flash <= 0.0) discard;
+  fragColor = vec4(${FLASH_COLOR}, flash);
+#else
   vec2 p = (vWorld - uDrift) / uCloud;
   float n = 0.6 * noise(p) + 0.3 * noise(p * 2.1 + 7.0) + 0.1 * noise(p * 4.3 + 13.0);
   float cloud = floor(smoothstep(0.35, 0.65, n) * SHADE_STEPS + 0.5) / SHADE_STEPS;
   float dark = amountAt(vWorld) * mix(SHADE_FLOOR, 1.0, cloud);
-  float seen = textureLod(uSeen, (vWorld - uSeenBox.xy) / uSeenBox.zw, 0.0).r;
-  float flash = FLASH_MOST * uFlash * seen * textureLod(uFlashMask, (vWorld - uMaskBox.xy) / uMaskBox.zw, 0.0).r;
-  float alpha = 1.0 - (1.0 - dark) * (1.0 - flash);
-  if (alpha <= 0.0) discard;
-  fragColor = vec4(${FLASH_COLOR} * (flash / alpha), alpha);
+  if (dark <= 0.0) discard;
+  fragColor = vec4(mix(vec3(1.0), textureLod(uTint, inMask, 0.0).rgb, dark), 1.0);
+#endif
 }
 `;
 }

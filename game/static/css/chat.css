@@ -1,0 +1,643 @@
+/* The text pane's own styling: the log lines, the command line under them,
+   the slash menu above that, and the chips both pages colour things with.
+   Shared by the rules console (_misc/rules_console/) and the game page
+   (templates/game.html) for the same reason static/js/chat/feed.js is: there
+   is one text pane, and two copies of how it looks had already drifted once.
+
+   Only what the pane itself needs. Page layout -- where the pane sits, what
+   is beside it -- belongs to each page's own stylesheet. */
+/* Every @font-face in the project lives in fonts.css. */
+@import url("fonts.css");
+/* --- the console -----------------------------------------------------------
+
+   Teal (#45c8c3) phosphor on near-black. One hue lights up; the rest is
+   unlit glass. Two rules hold it together.
+
+   ONE HUE LIGHTS UP. Everything the game is sure about is teal; everything
+   it is still working on is cyan; everything that is data rather than story
+   is amber; danger is red. Nothing else gets a colour, so a lit thing on
+   this page always means something.
+
+   NOTHING IS MOULDED. There is no bezel, no gradient, no drop shadow and no
+   glass. A pane is a rectangle with a one-pixel teal hairline around it, set
+   on near-black. Depth is carried by that hairline's alpha and by nothing
+   else -- which is what makes the page read as a flat instrument rather than
+   as a dark-mode web page wearing plastic.
+
+   --bezel* survive as the three dark SURFACES (raised, lit, recessed) rather
+   than as moulding; they are near-black and never carry information.
+
+   The announcement colours at the end are much brighter than the rest on
+   purpose: they are only ever used on a title line, and this face's strokes
+   are one pixel wide, so a title has very little ink with which to look lit. */
+/* TERMINAL GREEN (branch dungeon-synth-ui): green phosphor on black glass.
+   Nothing behind the text is tinted -- the page, the panes and the wells
+   are all black -- and the frames are hairlines, so the only light on the
+   screen is the lettering and the rules. Signal colours are greens of
+   different brightness and tint (lime for warnings, near-white for danger)
+   so they still read apart. Ornament lives in dungeon.css in --ink.
+   The old teal values, to revert:
+     --bg #000000 --panel #010b0c --panel-2 #000709 --line #7fb0b2
+     --text #a8d4d2 --muted #76a7a5 --accent #45c8c3 --dim #4f7a78 */
+:root {
+  --bg: #000000; --panel: #000000; --panel-2: #000000; --line: #3b6b55; --text: #86e3e7;
+  --muted: #62c2c6; --accent: #5dffa6; --warn: #d2ff6a; --bad: #eafff2;
+  --dim: #458f92; --pending: #8affd8; --readout: #86e3e7; --facts: #a6ff7a;
+  /* A status's mark on a fight card: a yellower green for a boon, a redder one against. */
+  --boon: #c4f25a; --bane: #e8935f;
+  /* The colours above as channels, for the washes written rgba(var(--x-rgb), a). */
+  --accent-rgb: 93, 255, 166; --line-rgb: 59, 107, 85; --well-rgb: 0, 0, 0;
+  --readout-rgb: 134, 227, 231; --bad-rgb: 234, 255, 242;
+  /* The brightest thing on the page: a name, a number. */
+  --bright: #e2fff0;
+  /* Ornament: the frames' ink. */
+  --ink: #457d62; --ink-hi: #7dffb8; --ink-rgb: 69, 125, 98;
+  /* The three dark surfaces: black, so nothing behind the text is coloured. */
+  --bezel: #000000; --bezel-hi: #06140d; --bezel-lo: #000000;
+  --glow: rgba(93, 255, 166, .30); --glow-amber: rgba(196, 255, 176, .28);
+  --radius: 0;
+  /* The one width of every frame, border and rule on the page. */
+  --rule: 4px;
+  /* Indicators (chips, the lamps) keep the thinner stroke. */
+  --chip-rule: 2px;
+  --matrix: #7dffb8; --alarm: #eafff2; --hint: #8affd8;
+}
+
+/* --- chat --- */
+.line { white-space: pre-wrap; word-break: break-word; margin-bottom: 6px; text-align: center; }
+.line.muted { color: var(--dim); }
+.line.system { color: var(--warn); }
+/* A room's exits and items under a passage (service._fact_line): dev ground
+   truth, orange so it never reads as a roll or as the story. */
+.line.system.tone-facts { color: var(--facts); }
+/* Reach, dice and effect lines (game/announce.py's lead_texts and
+   dice_lines): one action's working, drawn as a tight left-ruled ledger
+   rather than a stack of centred titles. Consecutive lines touch so the rule
+   runs unbroken down the run; the space goes above and below the run. */
+.line.system:not(.tone-facts) {
+  text-align: left; font-size: 16px; line-height: 1.3;
+  margin: 0; padding: 1px 0 1px 10px;
+  border-left: var(--rule) solid rgba(var(--readout-rgb), .45);
+}
+:not(.line.system) + .line.system:not(.tone-facts) { margin-top: 8px; }
+.line.system:not(.tone-facts) + :not(.line.system) { margin-top: 8px; }
+.line.error { color: var(--bad); }
+/* Narration reads left-justified like a page; everything the game says about
+   ITSELF -- a place, a fight, a round (announce), an alert (error), a die
+   (system), the echo of what was typed (muted) -- stays centred as a title. */
+.line.dialogue, .line.speech, .line.info, .line.pending, .line.streaming { text-align: left; }
+.line.dialogue { color: var(--text); }
+/* People's full names in the log (static/js/chat/names.js), when the Display
+   setting is on. Off, the span is plain text. */
+:root[data-npc-names="on"] .npc-name { color: var(--bright); }
+/* A line somebody actually said -- "Gornum: A challenge, you say?" -- in the
+   same green as the console's own title, so speech stands out from the
+   narration wrapped around it. */
+.line.speech { color: var(--accent); }
+.line.info { color: var(--text); }
+/* A slash command's answer (/who, /sheet, /actions): a card, not a
+   sentence. Left-aligned so its lines share an edge, and kept off the centre
+   the prose sits on. */
+/* Drawn as a printout the console spat out: amber, boxed, with a hairline
+   frame and a thick left edge, which reads here as "the machine answering"
+   rather than "somebody said this".
+
+   Flat: nothing behind it, a hairline around it. A gradient fades
+   top to bottom the way a lit SURFACE does, and that is the one thing a
+   phosphor screen never looks like -- see NOTHING IS MOULDED above. */
+.line.readout {
+  color: var(--readout); text-align: left;
+  margin: 8px 0; padding: 8px 12px;
+  background: none;
+  border: var(--rule) solid rgba(var(--readout-rgb), .45);
+  border-left-width: var(--rule); border-radius: 2px;
+}
+.line.readout h1, .line.readout h2, .line.readout h3 {
+  font-size: 16px; font-weight: bold; margin: 0;
+  color: var(--readout); letter-spacing: .12em;
+}
+.line.readout h1 { text-transform: uppercase; }
+.line.readout h2 {
+  margin-top: 8px; padding-bottom: 2px;
+  border-bottom: var(--rule) solid rgba(var(--readout-rgb), .25);
+}
+.line.readout .gap { height: 8px; }
+.line.readout ul { margin: 0; padding-left: 20px; }
+.line.readout table { border-collapse: collapse; margin: 2px 0; }
+/* The feed breaks long words (.line above), which in a table turned a stat
+   heading into "CONSTITUTI / ON". A heading is a label, not prose: it keeps
+   its letters together, and the server writes them short (HP, STR, DEX) so
+   the row fits across a narrow pane. */
+.line.readout th, .line.readout td {
+  padding: 1px 12px 1px 0; text-align: right;
+  white-space: nowrap; word-break: normal;
+}
+/* The figures are the point of a readout, so they line up in even columns
+   like a segmented display rather than reflowing as their widths change. */
+.line.readout td { font-variant-numeric: tabular-nums; }
+.line.readout th {
+  font-size: 14px; font-weight: normal;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+}
+/* A `quoted` word in the feed (a tag, a command): the page's one face, not
+   the browser's monospace, which drew it a size larger in another font. */
+code { font: inherit; }
+.line.readout code { background: var(--panel-2); padding: 0 4px; }
+.line.readout b { color: var(--readout); }
+
+/* --- the item card (static/js/chat/itemcard.js) ---------------------------
+
+   One carried thing. In the feed it is a boxed amber plate like a readout --
+   it is data -- and inside a panel row it drops the box and the name, which
+   the row already shows.
+
+   A lead (what it is, what it looks like), then titled sections: Effects,
+   When used, Abilities, Traits, Lore. Each title is a small-caps label run
+   into a hairline, so the card reads as a set of blocks rather than one
+   stream; the space between sections is twice the space inside one. Labels
+   sit in a muted left column so the eye can run down the facts; what the
+   thing DOES is teal, because that is what the rules will do; flavour and
+   lore are dimmer than either. */
+.line.card { text-align: left; white-space: normal; }
+.item-card {
+  display: flex; flex-direction: column; gap: 16px;
+  color: var(--text); line-height: 1.45; text-align: left; white-space: normal;
+  cursor: auto;
+}
+.item-card.boxed {
+  margin: 8px 0; padding: 12px 16px 14px;
+  border: var(--rule) solid rgba(var(--readout-rgb), .45); border-left-width: var(--rule);
+  border-radius: 3px 12px 3px 3px;
+  background: none;
+  max-width: 62ch;
+}
+.item-card:not(.boxed) {
+  margin: 8px 0 4px; padding-top: 12px; border-top: var(--rule) solid rgba(var(--accent-rgb), .22);
+}
+.item-card p { margin: 0; }
+.ic-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding-bottom: 6px; margin-bottom: -6px; border-bottom: var(--rule) solid rgba(var(--readout-rgb), .25);
+}
+.ic-name { color: var(--readout); font-weight: bold; letter-spacing: .04em; }
+.ic-rarity {
+  color: var(--readout); white-space: nowrap; font-variant-numeric: tabular-nums;
+  padding: 0 7px; border: var(--rule) solid rgba(var(--readout-rgb), .45); border-radius: 2px;
+}
+.ic-lead { display: flex; flex-direction: column; gap: 6px; }
+.ic-sub { color: var(--muted); letter-spacing: .04em; }
+.ic-desc { color: var(--text); }
+.ic-warn { color: var(--warn); }
+
+/* A section: its title, then its blocks, 8px apart. */
+.ic-section { display: flex; flex-direction: column; gap: 8px; }
+.ic-section-title {
+  display: flex; align-items: center; gap: 10px; margin: 0;
+  font: inherit; color: var(--muted); text-transform: uppercase; letter-spacing: .14em;
+}
+.ic-section-title::after {
+  content: ""; flex: 1; border-top: var(--rule) solid rgba(var(--line-rgb), .28);
+}
+.boxed .ic-section-title::after { border-top-color: rgba(var(--readout-rgb), .25); }
+
+/* Label | value rows: the label column is as wide as its longest label, so
+   every value in a section starts at the same place. */
+.ic-facts, .ic-limits {
+  display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0;
+  align-items: baseline;
+}
+.ic-facts dt { color: var(--muted); }
+.ic-facts dd, .ic-limits dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ic-facts dd.good { color: var(--accent); }
+.ic-facts dd.bad { color: var(--bad); }
+.ic-facts .strip { margin: 0; }
+.ic-why { color: var(--dim); margin-left: 8px; }
+.ic-why::before { content: "— "; }
+.ic-tags { color: var(--muted); }
+
+/* One power (a use or an ability): a teal rule down its left edge holding
+   its name, its words, and what the rules hold it to. */
+.ic-power {
+  display: flex; flex-direction: column; gap: 6px;
+  padding-left: 12px; border-left: var(--rule) solid rgba(var(--accent-rgb), .45);
+}
+.ic-power + .ic-power { margin-top: 6px; }
+.ic-power-name {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  color: var(--accent); font-weight: bold;
+}
+.ic-power-name .chip { font-weight: normal; }
+/* In a card a chip may break onto a second line: "2 of 2 left until a long
+   rest" ran out of a narrow pane's card rather than wrapping. */
+.item-card .chip { white-space: normal; max-width: 100%; overflow-wrap: anywhere; box-sizing: border-box; }
+/* The limits a tier holds an ability to are the ruling, not the flavour:
+   recessed into their own well so they read as a table apart from `does`. */
+.ic-power .ic-limits {
+  margin-top: 2px; padding: 6px 10px; gap: 3px 14px;
+  background: var(--panel-2); border: var(--rule) solid rgba(var(--line-rgb), .18); border-radius: 2px;
+}
+.ic-limits dt { color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+.ic-limits dd { color: var(--muted); }
+.ic-ready { display: flex; align-items: center; gap: 10px; color: var(--bright); cursor: pointer; }
+/* The box drawn like a chip: a square outline that lights teal on hover and,
+   ticked, holds a solid teal square inset from its edge. */
+.ic-ready input {
+  -webkit-appearance: none; appearance: none; flex: none;
+  width: 24px; height: 24px; margin: 0; border-radius: 2px; cursor: pointer;
+  border: var(--chip-rule) solid var(--line); background: var(--panel-2);
+}
+.ic-ready input:hover:not(:disabled), .ic-ready input:focus-visible { border-color: var(--accent); outline: none; }
+.ic-ready input:checked {
+  border-color: var(--accent); background: var(--accent);
+  box-shadow: inset 0 0 0 4px var(--panel-2);
+}
+.ic-ready input:disabled { opacity: .4; cursor: default; }
+.ic-ready:has(input:disabled) { cursor: default; color: var(--muted); }
+.ic-rule { color: var(--accent); }
+.ic-rule::before { content: "→ "; color: var(--dim); }
+/* A word the rules define, wherever a card's rules text names one: the
+   dotted underline says "there is a definition", the tooltip is it
+   (static/js/chat/glossary.js). */
+.term {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: help;
+}
+.term:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+/* What the word means, drawn by the page (static/js/chat/glossary.js) so it
+   is in the UI's own font and opens the moment the pointer arrives. Pinned
+   to the window, hence `fixed`: a card scrolls, and the panel hides rather
+   than follow it. */
+.term-tip {
+  position: fixed; z-index: 60; max-width: 320px;
+  padding: 6px 10px;
+  background: var(--panel-2); border: var(--rule) solid var(--accent); border-radius: 2px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .5);
+  pointer-events: none;
+}
+.term-tip[hidden] { display: none; }
+.term-tip-name {
+  color: var(--accent); font-size: 16px; font-weight: bold;
+  letter-spacing: .08em; text-transform: uppercase;
+}
+.term-tip-means { color: var(--text); font-size: 16px; line-height: 1.35; white-space: pre-line; }
+.term-tip-name:not(:first-child) { margin-top: 8px; }
+.ic-note { color: var(--warn); }
+.ic-lore { color: var(--dim); font-style: italic; }
+.ic-notes { color: var(--dim); margin-top: -6px; }
+.ic-notes summary { cursor: pointer; }
+.ic-notes div { padding-left: 14px; }
+.chip-tag { color: var(--muted); }
+.chip-wonder { color: var(--readout); border-color: rgba(var(--readout-rgb), .45); }
+.line.pending { color: var(--pending); }
+.line.pending::after { content: " …"; }
+/* Narration streaming in live -- a growing preview of the same text the
+   final line will show, so the cursor is the only visual difference. */
+.line.streaming::after { content: " ▍"; animation: cursor-blink 1s step-start infinite; }
+@keyframes cursor-blink { 50% { opacity: 0; } }
+
+/* --- announcements ---------------------------------------------------------
+
+   The game speaking about ITSELF -- a place arrived in, a fight starting, a
+   round changing hands -- as opposed to narrating what happened. These used to
+   be dialogue-coloured prose in a column of dialogue-coloured prose, so the
+   one line that changed the player's situation read exactly like the sentence
+   before it and got skimmed past.
+
+   Drawn as a title instead: set between rules and lit in the colour of what
+   it is (game/announce.py's tones). Two of them in a row read as a pair of
+   headings rather than a paragraph, which is what they are.
+
+   It repeats `text-align: center` even though every .line is centred right
+   now, because that one is a whole-log experiment and this one is what the
+   thing IS -- a title stays centred whatever the prose around it does. */
+.line.announce {
+  text-align: center; margin: 18px auto; max-width: 90%;
+  /* Tracked wide and upper-cased: the title card a film of this vintage would
+     have put on screen. Same face as the prose around it -- the tracking and
+     the caps are what separate the two, not a second font. The bold draws
+     the regular face (fonts.css turns off synthetic bold). */
+  font-weight: bold; font-size: 16px;
+  letter-spacing: .22em; text-transform: uppercase;
+  /* Flat colour, no glow. A halo was carrying the weight these lines lost
+     when the page was unbolded, but it read as a smear rather than as a lit
+     title -- the colour is doing the job on its own, which is all it was ever
+     asked to do. The palette above is bright enough to hold a one-pixel
+     stroke without help. */
+  color: var(--tone, var(--accent));
+  animation: announce-in .35s ease-out;
+}
+/* Flanking marks, drawn in the line's own colour and faded, so a title is
+   findable while scrolling without a border box around it. The gap is a
+   margin rather than spaces inside `content`, because the tone rules below
+   swap the mark for a character that needs an escape, and a CSS escape eats
+   the whitespace that follows it. */
+.line.announce::before,
+.line.announce::after { content: "──"; opacity: .45; }
+.line.announce::before { margin-right: .55em; }
+.line.announce::after { margin-left: .55em; }
+/* Opacity only. This used to tighten the tracking from .5em as it faded in,
+   which settles invisibly under a two-word title and re-wraps a whole
+   sentence under a long one: the refusal for leaving a fight appeared, broke
+   across two lines, then re-broke somewhere else a frame later while it was
+   being read. Nothing that changes the width of the text can run on a line
+   whose length is not known in advance. */
+@keyframes announce-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* A place being built (game/announce.py's PLACE_BUILDING): a bead running
+   back and forth on a dotted track between the daggers while the build
+   runs. Once a real line lands after it the wait is over, so it goes; the
+   "DM is thinking" placeholder and the streaming preview do not count. */
+.line.alert-place_building:has(~ .line:not(.pending):not(.streaming)) { display: none; }
+.build-loader {
+  letter-spacing: .15em; color: var(--bright);
+  text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000,
+               0 -2px 0 #000, 0 2px 0 #000, -2px 0 0 #000, 2px 0 0 #000;
+}
+.build-loader::before { content: "●········"; animation: build-bead 1.4s step-end infinite; }
+@keyframes build-bead {
+  0% { content: "●········"; }
+  6.25% { content: "•●·······"; }
+  12.5% { content: "·•●······"; }
+  18.75% { content: "··•●·····"; }
+  25% { content: "···•●····"; }
+  31.25% { content: "····•●···"; }
+  37.5% { content: "·····•●··"; }
+  43.75% { content: "······•●·"; }
+  50% { content: "·······•●"; }
+  56.25% { content: "·······●•"; }
+  62.5% { content: "······●•·"; }
+  68.75% { content: "·····●•··"; }
+  75% { content: "····●•···"; }
+  81.25% { content: "···●•····"; }
+  87.5% { content: "··●•·····"; }
+  93.75% { content: "·●•······"; }
+  100% { content: "●········"; }
+}
+
+/* An alert that is a SENTENCE rather than a title: the game refusing
+   something, in its own words (game/announce.py's CANNOT_LEAVE_FIGHT). Lit
+   by the same tone as a title and set apart from the prose the same way, but
+   with none of a title's typography -- a refusal naming `/stand-down` as the
+   way out of a fight cannot be upper-cased, because the player has to type it
+   back exactly as it reads. */
+.line.notice {
+  text-align: center; margin: 12px auto; max-width: 90%;
+  font-weight: bold; font-size: 16px;
+  color: var(--tone, var(--warn));
+  animation: announce-in .35s ease-out;
+}
+/* Somewhere new. Matrix green because arriving is the good, forward-moving
+   thing that happens in this log. */
+.line.tone-arrival { --tone: var(--matrix); }
+/* Somewhere near but not reached -- a place heard before it is seen. Cooler
+   than arrival, because nothing has happened yet; it is a pointer, not a
+   change of place. */
+.line.tone-nearby { --tone: var(--hint); }
+.line.announce.tone-nearby::before, .line.announce.tone-nearby::after { content: "\223C"; opacity: .7; }
+/* Everything a fight does: it starting, somebody joining it, whose turn it is,
+   which round this is, it ending. One colour for the whole family, because
+   what the player needs off a red line is "the fight is talking to me" -- the
+   line then says which part. The tones stay separate rules rather than one
+   selector so any of them can be split back out to its own colour without
+   having to find where it was tagged. */
+.line.tone-combat { --tone: var(--alarm); }
+.line.tone-round { --tone: var(--alarm); }
+.line.tone-calm { --tone: var(--alarm); }
+/* ...and a skull for a marker, so a fight is recognisable in the corner of the
+   eye before a word of it is read. U+FE0E asks for the TEXT presentation of
+   the glyph rather than the emoji one: emoji come with their own colour built
+   in and would be the one thing on the line ignoring its tone. Carried a
+   little stronger than the dashes because it is a mark, not a rule. */
+.line.announce.tone-combat::before, .line.announce.tone-combat::after,
+.line.announce.tone-round::before, .line.announce.tone-round::after,
+.line.announce.tone-calm::before, .line.announce.tone-calm::after {
+  content: "\2620\FE0E";
+  opacity: .85;
+}
+
+/* The command line: a dark well under a hairline. No moulding, no inner
+   light -- the rim lights teal when it holds the caret and that is all. */
+form.command-form {
+  display: flex; gap: 10px; padding: 10px 12px;
+  border-top: var(--rule) solid var(--line);
+  background: var(--panel-2);
+}
+input[type=text], textarea#command-input {
+  flex: 1; background: var(--bezel-lo); border: var(--rule) solid var(--line); border-radius: 3px;
+  color: var(--text); padding: 7px 10px; font: inherit;
+  caret-color: var(--accent);
+  transition: border-color .12s;
+}
+input[type=text]:focus, textarea#command-input:focus {
+  outline: none; border-color: var(--accent);
+}
+textarea#command-input::placeholder { color: var(--dim); }
+
+/* The game's own alert / confirm / prompt (static/js/game/ask.js): a box in
+   the page, in place of the native dialog, above everything (the loot window
+   included). */
+.ask-backdrop {
+  position: fixed; inset: 0; z-index: 2000;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .55);
+}
+.ask-box {
+  display: flex; flex-direction: column; gap: 16px;
+  min-width: 320px; max-width: min(560px, calc(100vw - 40px)); box-sizing: border-box;
+  padding: 20px 22px; background: var(--panel);
+  border: var(--rule) solid var(--accent);
+  font-family: "Fixedsys Excelsior", monospace; font-size: 16px;
+}
+.ask-message { margin: 0; color: var(--bright); line-height: 1.5; white-space: pre-wrap; }
+.ask-input { flex: none; width: 100%; box-sizing: border-box; }
+.ask-buttons { display: flex; justify-content: flex-end; gap: 10px; }
+/* The command line wraps instead of scrolling sideways. feed.js grows it to
+   fit what is typed, up to a few lines, then it scrolls vertically. */
+textarea#command-input {
+  resize: none; overflow-y: hidden; line-height: 1.5; max-height: calc(1.5em * 6);
+  min-width: 0;
+}
+form.command-form { align-items: flex-end; }
+/* A labelled rectangle, not a moulded key: a hairline box that lights teal
+   under the pointer. There is no travel, no bevel and no shadow anywhere on
+   this page -- a button is legible because its border is, not because it
+   looks pressable. */
+button {
+  background: transparent;
+  border: var(--rule) solid var(--line); border-radius: 3px;
+  color: var(--muted); padding: 6px 14px; cursor: pointer;
+  font-family: inherit; font-size: 16px; font-weight: bold;
+  letter-spacing: .12em; text-transform: uppercase;
+  transition: color .12s, border-color .12s, background-color .12s;
+}
+button:hover, button:focus-visible {
+  color: var(--accent); border-color: var(--accent);
+  background: none;
+}
+button:focus-visible { outline: none; }
+button:active { color: var(--ink-hi); border-color: var(--ink-hi); }
+button[disabled] { opacity: .35; cursor: default; }
+button[disabled]:hover { color: var(--muted); border-color: var(--line); background: transparent; }
+
+/* --- chips -----------------------------------------------------------------
+
+   One shape, coloured by what it is. Colour carries the category so a reader
+   can find the hostile actor or the spent action without reading every word. */
+/* Squared off and lit from within: a legend strip beside a switch, not a tag
+   on a web page. */
+.chip {
+  font-size: 16px; padding: 2px 9px; border-radius: 2px;
+  border: var(--chip-rule) solid var(--line); color: var(--muted); white-space: nowrap;
+  font-weight: bold; letter-spacing: .06em;
+  text-transform: uppercase; font-variant-numeric: tabular-nums;
+  background: none;
+}
+.chip-pool { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.chip-score { color: var(--text); border-color: color-mix(in srgb, var(--text) 40%, transparent); }
+.chip-status { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.chip-item { color: var(--muted); }
+.chip-hostile { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+.chip-neutral { color: var(--text); }
+.chip-gone { color: var(--muted); opacity: .8; text-decoration: line-through; }
+.chip.targeted { box-shadow: 0 0 0 1px var(--warn); }
+.chip-turn { color: var(--accent); border-color: var(--accent); }
+.chip-waiting { color: var(--muted); }
+/* Somebody you are fighting, in the initiative strip. Two facts share that
+   one chip -- which side they are on, and whether it is their turn -- so
+   they are given separate signals rather than one colour that can only say
+   one of them: the side is the text and the border (the same red the `who is
+   here` strip gives a hostile actor), the turn is the lit border. After
+   .chip-turn, so a foe acting still reads as a foe. */
+.chip.foe { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+.chip.foe.chip-turn { border-color: var(--bad); }
+.chip-cost-action { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.chip-cost-move { color: var(--pending); border-color: color-mix(in srgb, var(--pending) 40%, transparent); }
+.chip-cost-free { color: var(--dim); }
+.chip-cost-reaction { color: var(--muted); }
+.chip-target { color: var(--text); }
+.chip-spent { color: var(--warn); }
+.chip-slash { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.chip-verb { color: var(--dim); }
+.chip-src-slash { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.chip-src-prose { color: var(--pending); border-color: color-mix(in srgb, var(--pending) 40%, transparent); }
+.chip-src-unrecognised { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+
+/* --- slash autocomplete ----------------------------------------------------
+
+   Sits directly on top of the input it completes, so the eye does not travel.
+   Actions and console commands share the menu but not the colour: one costs
+   the character part of a round, the other is not happening in the world. */
+.cmd-menu {
+  border-top: var(--rule) solid var(--accent);
+  background: var(--panel-2);
+  max-height: 42vh;
+  overflow-y: auto;
+}
+.cmd-row {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 5px 12px; cursor: pointer;
+  border-left: var(--rule) solid transparent;
+}
+.cmd-row.action { border-left-color: var(--accent); }
+.cmd-row.console { border-left-color: var(--dim); }
+/* A person in the room, offered as the argument to a command that takes one.
+   Marked like the scene strip rather than like a command, because that is what
+   it is: somebody standing there, not something to type. */
+.cmd-row.target { border-left-color: var(--accent); }
+.chip-target { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+/* A thing in the pack, offered the same way to a command aimed at an item.
+   Marked in the argument's own colour so a row of people and a row of gear
+   are told apart at a glance. */
+.cmd-row.item { border-left-color: var(--warn); }
+.chip-carried { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.cmd-row.active, .cmd-row:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.cmd-row .cmd-name { color: var(--text); font-weight: normal; white-space: nowrap; }
+.cmd-row:hover .cmd-name { color: var(--accent); }
+.cmd-row.active .cmd-name { color: var(--accent); }
+.cmd-row.console .cmd-name { color: var(--muted); font-weight: normal; }
+.cmd-row .cmd-arg { color: var(--warn); white-space: nowrap; font-size: 12px; }
+.cmd-row .cmd-summary {
+  color: var(--muted); font-size: 12px; margin-left: auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding-left: 12px;
+}
+.chip-console { color: var(--dim); }
+
+/* --- the turn's rules, folded under the message that produced them ---------
+
+   Deliberately quiet. The feed is prose and this is the machinery under it,
+   so shut it reads as one dim word the eye skips, and open it is a panel
+   clearly not part of the story: inset, boxed, left-justified where the
+   narration around it is centred. It replaced a standing side pane, and the
+   whole point of the change is that the rules are not on screen unless
+   somebody asked for them. */
+.turn-rules { margin: -2px 0 8px; text-align: left; }
+.turn-rules[hidden] { display: none; }
+.turn-rules-toggle {
+  background: none; border: none; padding: 0 0 0 2px; cursor: pointer;
+  font: inherit; font-size: 13px; color: var(--dim);
+}
+.turn-rules-toggle:hover { color: var(--muted); }
+.turn-rules-toggle .caret { display: inline-block; width: 12px; }
+.turn-rules-label { margin-left: 2px; }
+.turn-rules.open .turn-rules-toggle { color: var(--muted); }
+.turn-rules-body {
+  margin: 4px 0 0 14px; padding: 6px 10px; font-size: 13px;
+  background: var(--panel-2); border-left: var(--rule) solid var(--line);
+}
+.turn-rules-body[hidden] { display: none; }
+/* "see input": the narrator's request, whole. Left as written -- the prompt's
+   own line breaks are part of what is being looked at. */
+.turn-input .turn-rules-body { font-size: inherit; }
+.turn-input .input-role { color: var(--accent); margin-top: 6px; }
+.turn-input .input-text {
+  margin: 2px 0 0; white-space: pre-wrap; word-break: break-word;
+  font: inherit; color: var(--text); max-height: 60vh; overflow-y: auto;
+}
+/* The user message is this turn's context, the part worth reading: half the
+   screen tall whatever its length, with room under it before the narration. */
+.turn-input .input-text.input-user { height: 50vh; max-height: none; margin-bottom: 12px; }
+
+.trace-ruling { padding: 4px 0; }
+.trace-ruling + .trace-ruling { border-top: var(--rule) solid var(--line); margin-top: 4px; }
+.trace-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.trace-head .actor { color: var(--accent); }
+/* A roll's stat emoji (feed.js withIcons), tinted to the dice lines'
+   yellow-green so it reads as one colour with the text. A flat silhouette
+   in currentColor was tried and turned the brain, eye and masks into blobs;
+   the tint keeps their detail. */
+.stat-icon { filter: grayscale(1) sepia(1) hue-rotate(35deg) saturate(4) brightness(1.15); }
+.trace-head .read-as { color: var(--text); }
+.trace-head .verdict { margin-left: auto; color: var(--accent); }
+.trace-ruling.refused .trace-head .verdict { color: var(--bad); }
+.trace-said { color: var(--muted); font-style: italic; }
+.trace-matched, .trace-dice { color: var(--dim); }
+.trace-refusal { color: var(--warn); }
+/* The sentence carries the verdict and `because` carries the authored field
+   that decided it -- dimmer, because it is the footnote, not the finding. */
+.trace-check, .trace-change { display: flex; gap: 6px; align-items: baseline; }
+.trace-check .mark { width: 10px; }
+.trace-check.pass .mark { color: var(--accent); }
+.trace-check.fail .mark { color: var(--bad); }
+.trace-check .sentence, .trace-change .sentence { color: var(--text); }
+.trace-check .because, .trace-change .because { color: var(--dim); }
+
+/* "see judge input": printed whole, no scroll boxes -- the answers first and
+   lit, then the state once, then each question with the state's long text
+   cut to a marker (static/js/chat/trace.js). */
+.turn-input .input-text.input-judge { max-height: none; overflow: visible; }
+.turn-input .input-text.input-answer { color: var(--accent); margin-bottom: 4px; }
+.turn-input .input-text.input-options { color: var(--muted); }
+.turn-input .judge-line {
+  display: block; width: 100%; padding: 1px 0; text-align: left; cursor: pointer;
+  background: none; border: none; color: var(--text); font: inherit;
+  text-transform: none; letter-spacing: normal;
+}
+.turn-input .judge-line .judge-id { color: var(--muted); }
+.turn-input .judge-line .input-answer { color: var(--accent); }
+.turn-input .judge-line:hover .judge-id { color: var(--accent); }
+.turn-input .judge-detail { margin: 2px 0 8px 2ch; }

@@ -41,13 +41,24 @@ export function maskFor(win, regions, key, edge) {
 }
 
 /* The sky's masks over the window (weather-sky.js): `shade`, each region's
-   `shade` as a byte, and `flash`, 255 where lightning strikes. */
+   `shade` as a byte, `flash`, 255 where lightning strikes, and `tint`, the
+   colour its shadows tint the ground (black where none), four bytes a cell
+   (red, green, blue, 255). */
 export function skyMasks(win, regions, edge) {
   const byte = (value) => Math.round(255 * Math.max(0, Math.min(1, value || 0)));
+  const channels = [16, 8, 0].map((shift) => valueMask(win, regions.map((sky) => (tintOf(sky) >> shift) & 255), edge));
+  const tint = new Uint8Array(channels[0].data.length * 4).fill(255);
+  channels.forEach((channel, at) => channel.data.forEach((value, cell) => { tint[cell * 4 + at] = value; }));
   return {
     shade: valueMask(win, regions.map((sky) => byte(sky?.shade)), edge),
     flash: valueMask(win, regions.map((sky) => (sky?.lightning > 0 ? 255 : 0)), edge),
+    tint: { ...channels[0], data: tint },
   };
+}
+
+/* A sky's `tint` ("#rrggbb") as a number, black without one. */
+function tintOf(sky) {
+  return parseInt(String(sky?.tint || "#000000").replace("#", ""), 16) || 0;
 }
 
 /* A mask over the window from a byte for each region code, blurred across

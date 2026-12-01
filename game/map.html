@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AOS2 world map</title>
+  <!-- The game's own map pane: its stylesheets, its markup (copied from
+       AOS2's templates/game.html between the markers below), and its
+       viewer/main.js, all unchanged. shim.js answers the game server's part
+       from the files in world/. Embedded in the homepage's World section. -->
+  <link rel="stylesheet" href="static/css/chat.css">
+  <link rel="stylesheet" href="static/css/game.css">
+  <link rel="stylesheet" href="static/css/dungeon.css">
+  <style>
+    /* The pane alone fills the frame. A finger dragging up or down scrolls
+       the homepage; sideways it pans the map. */
+    body { background: #000; }
+    #terrain-canvas { touch-action: pan-y; }
+    /* Places cannot be gone into here (shim.js), so the game's offer to is not shown. */
+    .poi-prompt { display: none !important; }
+  </style>
+  <script src="shim.js"></script>
+  <script>
+    // The game's own settings, preset: full colour unless this browser picked
+    // the game's teal before, and the resting view (the game's C-zoom slider)
+    // wide enough to show the places round the city, every visit.
+    try {
+      if (localStorage.getItem("aos2.teal") === null) localStorage.setItem("aos2.teal", "0");
+      localStorage.setItem("viewer.restingSpan", "640");
+    } catch { /* the game's defaults */ }
+    // The wheel zooms only once the map has been clicked, so scrolling the
+    // homepage past it never gets caught; a wheel the map does not take
+    // scrolls the page around it.
+    let engaged = false;
+    addEventListener("pointerdown", () => { engaged = true; }, true);
+    document.documentElement.addEventListener("pointerleave", () => { engaged = false; });
+    addEventListener("blur", () => { engaged = false; });
+    addEventListener("wheel", (event) => { if (!engaged) event.stopImmediatePropagation(); }, true);
+  </script>
+  <script type="module" src="static/js/viewer/main.js"></script>
+</head>
+<body>
+  <button type="button" id="teal-toggle" aria-pressed="true" hidden>Teal on</button>
+  <!-- game:viewer-stage -->
+  <div class="viewer-stage loading" id="world-stage">
+        <canvas id="terrain-canvas" tabindex="0"></canvas>
+        <div id="viewer-status" role="status" hidden></div>
+        <!-- Where a walk will stop (js/viewer/goal-hud.js); first, so every
+             other mark on the map draws over it. -->
+        <div id="goal-hud" class="goal-hud" aria-hidden="true" hidden></div>
+        <div id="room-tooltip" class="room-tooltip" aria-hidden="true" hidden></div>
+        <div id="ground-item-hud" class="ground-item-hud" aria-hidden="true" hidden></div>
+        <div id="wayside-hud" class="wayside-hud" aria-hidden="true" hidden></div>
+        <!-- After the item and wayside marks (same z-index), so place tags
+             draw over them. -->
+        <div id="poi-hud" class="poi-hud" aria-hidden="true" hidden></div>
+        <!-- Room names inside the rooms of a floor plan (local/room-labels.js). -->
+        <div id="room-labels" class="room-labels" aria-hidden="true" hidden></div>
+        <!-- The compass, always up on the map while the map has a north (ui.js). -->
+        <svg id="compass-large" class="compass compass-large" viewBox="-26 -26 52 52" aria-label="Compass" hidden>
+          <g data-dir="N" class="compass-major">
+            <line y1="0" y2="-10" />
+            <g class="compass-label" transform="translate(0 -17)"><text text-anchor="middle" dominant-baseline="central">N</text></g>
+          </g>
+          <g data-dir="E" class="compass-major">
+            <line y1="0" y2="-10" />
+            <g class="compass-label" transform="translate(0 -17)"><text text-anchor="middle" dominant-baseline="central">E</text></g>
+          </g>
+          <g data-dir="S" class="compass-major">
+            <line y1="0" y2="-10" />
+            <g class="compass-label" transform="translate(0 -17)"><text text-anchor="middle" dominant-baseline="central">S</text></g>
+          </g>
+          <g data-dir="W" class="compass-major">
+            <line y1="0" y2="-10" />
+            <g class="compass-label" transform="translate(0 -17)"><text text-anchor="middle" dominant-baseline="central">W</text></g>
+          </g>
+        </svg>
+        <!-- The room's name; a click on it opens its description under it. -->
+        <div class="local-hud" id="local-hud" hidden>
+          <h2><button id="local-structure-name" type="button" class="local-hud-name"
+                      aria-expanded="false" aria-controls="local-room-description"
+                      title="Show or hide the room's description"></button></h2>
+          <p id="local-room-description" hidden></p>
+        </div>
+        <div id="ground-readout" class="ground-readout" role="status" aria-live="off" hidden></div>
+        <!-- Which step of the Shift speed ladder the player is walking at. -->
+        <div id="move-speed" class="move-speed" role="status" aria-live="off"
+             title="Movement speed. Press SHIFT to change." hidden></div>
+        <div id="poi-prompt" class="poi-prompt" hidden><span id="poi-prompt-text"></span></div>
+        <!-- A walk in progress (game/travel.py): where to, and the way to stop it. -->
+        <div id="travel-bar" class="travel-bar" hidden>
+          <span id="travel-label"></span>
+          <button id="travel-stop" type="button" title="Stop walking (Enter or Esc)">Stop</button>
+        </div>
+      </div>
+  <!-- /game:viewer-stage -->
+</body>
+</html>

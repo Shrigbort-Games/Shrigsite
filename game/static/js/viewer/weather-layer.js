@@ -585,6 +585,30 @@ function byteTexture(mask) {
   return texture;
 }
 
+/* How the sky's shade is blended (weather-sky.js "shade"): the ground's
+   colour times what is drawn, and its alpha kept. */
+const SHADE_BLEND = {
+  blending: THREE.CustomBlending,
+  blendEquation: THREE.AddEquation,
+  blendSrc: THREE.DstColorFactor,
+  blendDst: THREE.ZeroFactor,
+  blendSrcAlpha: THREE.ZeroFactor,
+  blendDstAlpha: THREE.OneFactor,
+};
+
+/* The lightning over the sky's `shade` mesh: the same ground and uniforms,
+   lit after the shade is laid (weather-sky.js "flash"). */
+function flashOver(shade) {
+  const lit = material(FOG_VERTEX, skyFragment(MASK_GLSL, "flash"));
+  lit.uniforms = shade.material.uniforms;
+  lit.side = THREE.DoubleSide;
+  lit.depthTest = true;
+  const mesh = new THREE.Mesh(shade.geometry, lit);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -0.5;
+  return mesh;
+}
+
 /* The sky's cloud shadows and lightning (weather-sky.js) over every region
    whose weather has them, or null with none. `regions` as the server sends
    them; with none (a map from before regions), the weather here everywhere. */
@@ -596,16 +620,22 @@ function createSky(win, regions, here) {
   const masks = skyMasks(ground, skies, EDGE);
   const shade = byteTexture(masks.shade);
   const flash = byteTexture(masks.flash);
+  const tint = new THREE.DataTexture(masks.tint.data, masks.tint.width, masks.tint.height, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tint.magFilter = THREE.LinearFilter;
+  tint.minFilter = THREE.LinearFilter;
+  tint.needsUpdate = true;
   const sheet = createGroundSheet(skyFragment(MASK_GLSL), {
-    uCloud: { value: CLOUD }, uFlashMask: { value: flash }, uFlash: { value: 0 },
+    uCloud: { value: CLOUD }, uFlashMask: { value: flash }, uFlash: { value: 0 }, uTint: { value: tint },
   });
   const { uniforms } = sheet.mesh.material;
   uniforms.uMask.value = shade;
   uniforms.uMaskBox.value.set(ground.originX, ground.originY, ...masks.shade.span);
+  Object.assign(sheet.mesh.material, SHADE_BLEND);
   sheet.mesh.frustumCulled = false;
   // Under the drops and the fog: the shadow falls on the ground.
   sheet.mesh.renderOrder = -1;
   const rate = Math.max(...skies.map((each) => each?.lightning || 0));
+  if (rate > 0) sheet.mesh.add(flashOver(sheet.mesh));
   return {
     mesh: sheet.mesh,
     draw(frame) {
@@ -615,9 +645,10 @@ function createSky(win, regions, here) {
     },
     dispose() {
       sheet.mesh.geometry.dispose();
-      sheet.mesh.material.dispose();
+      for (const mesh of [sheet.mesh, ...sheet.mesh.children]) mesh.material.dispose();
       shade.dispose();
       flash.dispose();
+      tint.dispose();
     },
   };
 }

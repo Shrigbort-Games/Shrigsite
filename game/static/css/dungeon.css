@@ -1,0 +1,144 @@
+/* Dungeon synth: the ornament layer (branch dungeon-synth-ui).
+
+   The palette lives in chat.css's :root; this file is everything that is
+   drawn rather than coloured. Green phosphor on black glass, with nothing
+   behind the text tinted: the only light is the lettering and hairlines.
+   What it borrows from dungeon synth is the line work of a cassette's
+   artwork -- a rule round every pane, daggers flanking a title, a boxed initial opening a passage --
+   all drawn in the one green (--ink).
+   Loaded after game.css, so deleting the <link> in game.html puts the page
+   back to its palette alone.
+
+   The ornaments are masks over a currentColor or --ink fill, so the shapes
+   live here once and the colour stays the palette's. */
+:root {
+  /* A dagger lying flat, point to the right: pommel, grip, guard, blade. */
+  --dagger: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 10'><circle cx='2' cy='5' r='2'/><path d='M4 4h6v2H4zM10 0h2v10h-2zM12 3.5h18L34 5l-4 1.5H12z'/></svg>");
+}
+
+/* --- the frame ----------------------------------------------------------------
+
+   Every pane is a wall: one plain rule round it, drawn over the pane on a
+   pseudo-element that takes no pointer, because the bars and wells inside a
+   pane paint their own backgrounds and would cover a frame drawn beneath
+   them. The pane's own hairline (game.css) is gone: two lines round every
+   pane read as a double rule. */
+.game > section { border: 0; }
+.game > section::after {
+  content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none;
+  color: rgba(var(--ink-rgb), .8);
+  border: var(--rule) solid currentColor;
+}
+/* The pane's content lives inside the frame, never under it: the padding
+   is the rule's width on every side, so scrolled text, bars and scrollbars
+   all stop at the frame instead of running beneath its lines. */
+.game > section { padding: var(--rule); box-sizing: border-box; }
+/* Expanded, the pack scrolls itself (game.css's .pack.stacked), and an
+   absolute frame inside a scroller scrolls with the text: its bottom rule
+   ended up across the card. There the frame is the pane's own border,
+   which stays put while the content scrolls inside it. */
+.game > .pack.stacked { border: var(--rule) solid rgba(var(--ink-rgb), .8); padding: 0; }
+.game > .pack.stacked::after { display: none; }
+
+/* --- the rails: cassette spines ------------------------------------------------
+
+   Each tab is a spine on a shelf, lettered in green on black; the open one
+   is pulled forward with lit lettering and a lit rule. */
+.rail-tab {
+  border-radius: 0; color: var(--muted); border-color: var(--line); background: var(--bg);
+}
+.rail-tab:hover, .rail-tab:focus-visible {
+  color: var(--ink-hi); border-color: var(--ink-hi); background: var(--bg);
+}
+.rail-tab.active, .rail-tab.active:hover {
+  color: var(--ink-hi); background: var(--bg);
+  border: var(--rule) solid var(--ink-hi);
+}
+
+/* --- bars and headings -------------------------------------------------------
+
+   A pane bar is the band under the frame's top rule, closed by one inked rule.
+   Headings sit on a rule, like a track list's divider. */
+.pane-bar, .map-bar { background: none; border-bottom: var(--rule) solid var(--ink); }
+.panel-tabs button { color: var(--muted); }
+.panel-tabs button:hover { color: var(--text); }
+.panel-tabs button[aria-selected="true"] {
+  color: var(--ink-hi); text-decoration: underline var(--rule); text-underline-offset: 5px;
+}
+.panel-heading, .settings-heading, .strip-label, .slot-section, .items li.item-header {
+  border-bottom: var(--rule) solid rgba(var(--ink-rgb), .85);
+}
+.panel-heading, .settings-heading { color: var(--ink-hi); letter-spacing: .2em; }
+/* Its line is the panes' frame line (.8 ink), so beside one it is the same line. */
+.settings-menu { background: var(--bg); border-color: rgba(var(--ink-rgb), .8); border-radius: 0; }
+
+/* Who you are, heading the sheet: the title on the cover. */
+.sheet-name { color: var(--ink-hi); letter-spacing: .22em; }
+.stat-card { border-radius: 0; }
+
+/* --- the story ---------------------------------------------------------------
+
+   A passage that opens after anything that is not narration starts with a
+   boxed initial two lines tall, as a page of an old book does. A floated
+   initial is as tall as the face's ascent plus descent, not its line-height:
+   44px plus the border is the two 27px lines it drops into, exactly. */
+/* A one-line passage is shorter than its initial; the next line starts
+   below the letter rather than beside it. */
+.feed .line { clear: left; }
+.feed .line.dialogue:not(.line.dialogue + .line.dialogue)::first-letter {
+  float: left; margin: 0 10px 0 0; padding: 0 6px;
+  border: var(--rule) solid var(--ink);
+  font-size: 44px; line-height: 1; color: var(--ink-hi);
+}
+
+/* A title card set between two flat rules in the line's own tone, flanked
+   by daggers pointing in at the words. A fight's titles keep their skulls
+   (chat.css). A round's title has its skulls and no rules. */
+.line.announce {
+  --announce-rule: color-mix(in srgb, currentColor 55%, transparent);
+  padding: 9px 0;
+  background:
+    linear-gradient(var(--announce-rule), var(--announce-rule)) top / 100% var(--rule) no-repeat,
+    linear-gradient(var(--announce-rule), var(--announce-rule)) bottom / 100% var(--rule) no-repeat;
+}
+.line.announce.tone-round { background: none; }
+.line.announce:not(.tone-combat):not(.tone-round):not(.tone-calm)::before,
+.line.announce:not(.tone-combat):not(.tone-round):not(.tone-calm)::after {
+  content: ""; display: inline-block; width: 34px; height: 10px; vertical-align: 2px;
+  background: currentColor; opacity: .8;
+  -webkit-mask: var(--dagger) center / contain no-repeat; mask: var(--dagger) center / contain no-repeat;
+}
+.line.announce:not(.tone-combat):not(.tone-round):not(.tone-calm)::after { transform: scaleX(-1); }
+
+/* --- the line weight ----------------------------------------------------------
+
+   A terminal draws its boxes with the face's own box-drawing strokes, all
+   one weight and square-cornered. Every outline in the story pane -- the
+   fight box and its cards, a readout, an item card, the command line and
+   its key -- is that one stroke (--rule, chat.css), where they had been
+   hairlines beside a heavier left edge. */
+.fight-box { border-width: var(--rule) var(--rule) 0 var(--rule); }
+.fight-box.docked { border-width: var(--rule) 0 0; }
+.strip.combat .fighter { border-width: var(--rule); border-radius: 0; }
+.line.readout, .item-card.boxed { border-width: var(--rule); border-radius: 0; }
+form.command-form { border-top-width: var(--rule); }
+textarea#command-input, #send { border-width: var(--rule); }
+
+/* --- keys and the command line ---------------------------------------------- */
+button { border-radius: 0; }
+#send { color: var(--ink-hi); border-color: var(--ink); }
+#send:hover, #send:focus-visible { color: var(--ink-hi); background: none; border-color: var(--ink-hi); }
+form.command-form { border-top-color: var(--ink); }
+input[type=text], textarea#command-input { border-radius: 0; }
+
+/* The map runs to the pane's frame: its own edge, 7px inside that, was a
+   second line round it. The frame lights instead while the map holds the
+   keyboard. */
+.viewer-stage::after { display: none; }
+.map:has(#terrain-canvas:focus-visible)::after { color: var(--ink-hi); }
+
+/* Scrollbars: an inked thumb in a black track. */
+::-webkit-scrollbar-thumb { background: var(--ink); }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-hi); }
+
+::selection { background: var(--ink); color: var(--bg); }

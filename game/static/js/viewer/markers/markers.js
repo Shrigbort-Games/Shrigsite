@@ -7,6 +7,7 @@ import * as THREE from "../../vendor/three/three.module.min.js";
 import { requestDraw } from "../core/frame.js";
 import { heightPerLevel } from "../core/vertical-scale.js";
 import { GRADING, LIGHTING, tealFilter } from "../terrain/terrain.glsl.js";
+import { OUTLINE_COLOR, addFigure, figureBuffers, figureVoxels } from "../people.js";
 
 // How close, in world units, the player must be to a POI to be able to enter
 // (a square this far from its middle on each axis),
@@ -168,65 +169,23 @@ const PLAYER_OUTLINE_COLOR = 0x000000;
 // the player does not swell into the largest thing on a zoomed-out map.
 const PLAYER_MAX_WORLD_RADIUS = MARKER_MAX_WORLD_SPAN / 1.6;
 
-// The figure's scale per unit of that radius: the model is about 2.3 units
+// The figure's scale per unit of that radius: the model is 2 units
 // tall in the pillar's unit space, so this stands it about three radii high.
-const PLAYER_FIGURE_SCALE = 1.25;
+const PLAYER_FIGURE_SCALE = 1.43;
 
-/* The player: a hooded scout in a muted cloak with a pack and bedroll, 7
-   wide, 6 deep, 16 tall, built as a voxel model so it is lit and outlined
-   like the POIs. The face is on the -y side; updateScales turns it to the
-   walk direction. */
-const SCOUT_COLORS = {
-  boot: "#33251b", leg: "#3d4a36", tunic: "#5f6b4e", belt: "#5a3f28", buckle: "#c9a24a",
-  cloak: "#4a5560", cloakDark: "#3a434d", rim: "#66737f", scarf: "#7a4a36",
-  strap: "#4e3826", pack: "#7a5a3a", packDark: "#5f4530", roll: "#a08860", rollEnd: "#857049",
-  skin: "#d8a882", eye: "#1a1a1a",
-};
-function scoutVoxels() {
-  // Later boxes overwrite earlier ones; null carves a cell out.
-  const cells = new Map();
-  const box = (x0, x1, y0, y1, z0, z1, c) => {
-    for (let x = x0; x <= x1; x += 1) {
-      for (let y = y0; y <= y1; y += 1) {
-        for (let z = z0; z <= z1; z += 1) cells.set(`${x},${y},${z}`, c);
-      }
-    }
-  };
-  // Legs and boots, toes forward.
-  box(1, 2, 2, 2, 2, 4, "leg"); box(4, 5, 2, 2, 2, 4, "leg");
-  box(1, 2, 1, 2, 0, 1, "boot"); box(4, 5, 1, 2, 0, 1, "boot");
-  // Torso: tunic under a cloak open down the front.
-  box(1, 5, 1, 3, 5, 10, "cloak");
-  box(1, 5, 3, 3, 3, 10, "cloakDark");
-  box(1, 1, 1, 3, 3, 4, "cloakDark"); box(5, 5, 1, 3, 3, 4, "cloakDark");
-  box(2, 4, 1, 1, 5, 10, "tunic");
-  box(2, 4, 1, 1, 6, 6, "belt"); box(3, 3, 1, 1, 6, 6, "buckle");
-  box(2, 2, 1, 1, 7, 10, "strap"); box(4, 4, 1, 1, 7, 10, "strap");
-  // Arms in cloak sleeves, hands below.
-  box(0, 0, 1, 2, 6, 10, "cloak"); box(6, 6, 1, 2, 6, 10, "cloak");
-  box(0, 0, 1, 1, 5, 5, "skin"); box(6, 6, 1, 1, 5, 5, "skin");
-  // Pack with a pocket, bedroll across the top.
-  box(1, 5, 4, 4, 5, 10, "pack");
-  box(1, 5, 4, 4, 10, 10, "packDark");
-  box(2, 4, 5, 5, 6, 7, "packDark");
-  box(0, 6, 4, 4, 11, 11, "roll"); box(0, 0, 4, 4, 11, 11, "rollEnd"); box(6, 6, 4, 4, 11, 11, "rollEnd");
-  // Scarf, then the hood with a lighter rim framing the face, which sits
-  // flush with the rim -- set back a voxel, the hood's shadow swallowed it.
-  box(1, 5, 1, 3, 11, 11, "scarf");
-  box(1, 5, 1, 3, 12, 14, "cloak");
-  box(1, 5, 1, 1, 12, 14, "rim");
-  box(2, 4, 1, 1, 12, 13, "skin");
-  box(2, 2, 1, 1, 13, 13, "eye"); box(4, 4, 1, 1, 13, 13, "eye");
-  box(2, 4, 2, 3, 15, 15, "cloak");
-  box(3, 3, 4, 4, 13, 14, "cloakDark");
-  const voxels = [];
-  for (const [k, c] of cells) {
-    if (!c) continue;
-    const [x, y, z] = k.split(",").map(Number);
-    voxels.push({ x, y, z, material: SCOUT_COLORS[c] });
-  }
-  return voxels;
+/* The player: the same figure everybody is drawn as (people.js), in their
+   own outfit (Player.outfit, or the one their uid gives), as a voxel model
+   so it is lit and outlined like the POIs. The face is on the -y side;
+   updateScales turns it to the walk direction. */
+function playerVoxels(outfit, uid) {
+  const hex = (rgb) => `#${rgb.map((v) => Math.round(Math.min(1, v) * 255).toString(16).padStart(2, "0")).join("")}`;
+  return figureVoxels(outfit, { uid }).map(({ x, y, z, rgb }) => ({ x, y, z, material: hex(rgb) }));
 }
+
+// The people in sight (setPeople): each figure built in the player's unit
+// space -- a standing figure 1 wide and 2 tall, feet POLE_HALF_HEIGHT below
+// its origin -- so updateScales sizes them as it sizes the player.
+const PERSON_VOXEL = 1 / 8;
 
 /* Voxel POI models. A model is a list of {x, y, z, material} cells, z up. It is
    baked into one geometry in the pillar's own unit space -- footprint 1 wide,
@@ -246,7 +205,7 @@ const MODEL_MATERIAL_COLORS = {
    same hour (uDaylight) -- so it sits in the world at dusk as in daylight.
    It was a MeshBasicMaterial with fixed per-side shades, which no light
    reached: at night the ground went dark round a model still drawn at noon. */
-const MODEL_VERTEX = /* glsl */`
+export const MODEL_VERTEX = /* glsl */`
 precision highp float;
 uniform mat4 projectionMatrix;
 uniform mat4 modelViewMatrix;
@@ -262,7 +221,7 @@ void main() {
 `;
 // How far a hovered place's model is pushed toward white (0..1).
 const HIGHLIGHT_LIFT = "0.6";
-const MODEL_FRAGMENT = /* glsl */`
+export const MODEL_FRAGMENT = /* glsl */`
 precision highp float;
 uniform float uOpacity;
 // 1 while the place's HUD tag is hovered (setHighlight), else 0.
@@ -286,7 +245,7 @@ const POLE_HALF_HEIGHT = 1.5;
 // Each voxel's brightness is nudged by up to this fraction either way, keyed
 // on its grid position so it never changes between loads: a run of voxels of
 // one material reads as laid blocks instead of one flat slab.
-const MODEL_JITTER = 0.08;
+export const MODEL_JITTER = 0.08;
 // How much each solid voxel touching a face corner darkens it (0-3 of them),
 // so the crease where a wall meets a roof or a step reads as a crease.
 const MODEL_AO_STEP = 0.12;
@@ -298,7 +257,7 @@ const MODEL_INTERIOR_SHADE = 0.2;
 const MODEL_INTERIOR_FLOOR = [18, 15, 12];
 
 /* A stable 0-1 value for a grid position. */
-function voxelHash(x, y, z) {
+export function voxelHash(x, y, z) {
   let h = Math.imul(x | 0, 73856093) ^ Math.imul(y | 0, 19349663) ^ Math.imul(z | 0, 83492791);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
@@ -549,9 +508,10 @@ export function createMarkers(state, camera) {
   const poiGroup = new THREE.Group();
   scene.add(poiGroup);
 
-  const scout = buildModelGeometries(scoutVoxels());
+  let figure = buildModelGeometries(playerVoxels(null, ""));
+  let figureKey = null;
   const player = new THREE.Mesh(
-    scout.fill,
+    figure.fill,
     new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: MODEL_VERTEX, fragmentShader: MODEL_FRAGMENT,
       uniforms: {
@@ -565,11 +525,20 @@ export function createMarkers(state, camera) {
   // The inverted-hull outline every model gets, so the figure keeps a
   // silhouette on pale ground or snow.
   const playerOutline = new THREE.Mesh(
-    scout.outline,
+    figure.outline,
     new THREE.MeshBasicMaterial({ color: PLAYER_OUTLINE_COLOR, side: THREE.BackSide }),
   );
   playerOutline.visible = false;
   scene.add(playerOutline);
+
+  // The people in sight (setPeople), one mesh each.
+  const peopleGroup = new THREE.Group();
+  scene.add(peopleGroup);
+  const personMaterial = () => new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3, vertexShader: MODEL_VERTEX, fragmentShader: MODEL_FRAGMENT,
+    uniforms: { uDaylight: daylight, uTealFilter: tealFilter, uOpacity: { value: 1 }, uHighlight: { value: 0 } },
+    side: THREE.DoubleSide,
+  });
 
   // Boxes are built at a fixed unit size and rescaled every frame from the
   // camera's current zoom (see updateScales below) -- rebuildPois only runs
@@ -603,6 +572,11 @@ export function createMarkers(state, camera) {
   // The copy of the terrain being drawn (setGroundWindow); null for the full
   // window. Models stand on it, so the drawn ground never shows through them.
   let groundWindow = null;
+  // Whether the player stands on loaded ground (their figure has a height),
+  // and whether the figure is left undrawn: the first-person view looks out
+  // through its eyes (core/first-person.js).
+  let standing = false;
+  let playerHidden = false;
   function requestModel(poi) {
     const uid = poi.uid;
     if (!poi.has_model || models.has(uid)) return;
@@ -636,7 +610,8 @@ export function createMarkers(state, camera) {
 
   function updateScales(drawing = false) {
     const height = surfaceHeight(state, state.player.x, state.player.y);
-    player.visible = height !== null;
+    standing = height !== null;
+    player.visible = standing && !playerHidden;
     playerOutline.visible = player.visible;
     if (height !== null) {
       const size = Math.min(markerScale(), PLAYER_MAX_WORLD_RADIUS) * PLAYER_FIGURE_SCALE;
@@ -648,6 +623,17 @@ export function createMarkers(state, camera) {
       playerOutline.scale.setScalar(size);
       playerOutline.position.copy(player.position);
       playerOutline.rotation.z = player.rotation.z;
+    }
+    // The people in sight, sized as the player is, each on the ground
+    // under them (a person over ground not loaded yet waits unseen).
+    const personSize = Math.min(markerScale(), PLAYER_MAX_WORLD_RADIUS) * PLAYER_FIGURE_SCALE;
+    for (const mesh of peopleGroup.children) {
+      const { x, y } = mesh.userData;
+      const ground = surfaceHeight(state, x, y);
+      mesh.visible = ground !== null;
+      if (ground === null) continue;
+      mesh.scale.setScalar(personSize);
+      mesh.position.set(x, y, ground + personSize * POLE_HALF_HEIGHT);
     }
 
     const span = Math.max(POI_WORLD_SPAN, Math.min(markerScale() * 1.6, MARKER_MAX_WORLD_SPAN));
@@ -814,6 +800,51 @@ export function createMarkers(state, camera) {
       }
       return true;
     },
+    /* The player's figure in their outfit (Player.outfit; null: the one
+       their uid gives). Rebuilt only when it changes. */
+    setPlayerOutfit(outfit, uid) {
+      const key = JSON.stringify([outfit || null, uid || ""]);
+      if (key === figureKey) return;
+      figureKey = key;
+      const next = buildModelGeometries(playerVoxels(outfit, uid));
+      player.geometry.dispose();
+      playerOutline.geometry.dispose();
+      player.geometry = next.fill;
+      playerOutline.geometry = next.outline;
+      figure = next;
+      requestDraw();
+    },
+    /* The people in sight on the world map (game/people_map.py): each a
+       figure in their outfit at {x, y}, red when hostile, lying when downed,
+       turned a way of their own. */
+    setPeople(list) {
+      for (const figure of [...peopleGroup.children]) {
+        peopleGroup.remove(figure);
+        for (const mesh of figure.children) { mesh.geometry.dispose(); mesh.material.dispose(); }
+      }
+      for (const person of list || []) {
+        const out = figureBuffers();
+        addFigure(out, figureVoxels(person.outfit, { uid: person.uid, hostile: person.hostile, down: person.down }),
+          { x: 0, y: 0, z: -POLE_HALF_HEIGHT, size: PERSON_VOXEL });
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.Float32BufferAttribute(out.positions, 3));
+        geometry.setAttribute("normal", new THREE.Float32BufferAttribute(out.normals, 3));
+        geometry.setAttribute("color", new THREE.Float32BufferAttribute(out.colors, 3));
+        const shell = new THREE.BufferGeometry();
+        shell.setAttribute("position", new THREE.Float32BufferAttribute(out.outline, 3));
+        const mesh = new THREE.Group();
+        mesh.add(new THREE.Mesh(geometry, personMaterial()),
+          new THREE.Mesh(shell, new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.BackSide })));
+        // Turned one of eight ways, by their uid: the same every draw.
+        let h = 0;
+        for (const ch of person.uid || "") h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        mesh.rotation.z = (h % 8) * (Math.PI / 4);
+        mesh.userData = { x: Number(person.x) + 0.5, y: Number(person.y) + 0.5 };
+        peopleGroup.add(mesh);
+      }
+      updateScales();
+      requestDraw();
+    },
     /* The hour's light as [r, g, b] multipliers, 1 at noon -- the terrain's. */
     setDaylight([r, g, b]) {
       daylight.value.set(r, g, b);
@@ -824,13 +855,18 @@ export function createMarkers(state, camera) {
        mesh rather than recomputing it is what guarantees that. Null while the
        player is over ground no loaded window covers. */
     playerHeight() {
-      return player.visible ? player.position.z : null;
+      return standing ? player.position.z : null;
+    },
+    /* Leave the player's figure undrawn (the first-person view), or draw it. */
+    setPlayerHidden(hidden) {
+      playerHidden = hidden;
+      updateScales();
     },
     /* How tall the player figure is drawn on screen, in CSS pixels (the
-       model is about 2.3 units tall per unit of scale). Zoomed out past the
+       model is 2 units tall per unit of scale). Zoomed out past the
        figure's size cap this shrinks, and the HUD's plumb bob takes over. */
     playerPixelHeight() {
-      return player.visible ? player.scale.z * 2.3 * (camera.pixelsPerWorldUnit || 1) : null;
+      return standing ? player.scale.z * 2 * (camera.pixelsPerWorldUnit || 1) : null;
     },
     /* Where each POI's pillar top is drawn, keyed by uid, for the HUD tag
        that stands on it. Read off the mesh for the same reason playerHeight
