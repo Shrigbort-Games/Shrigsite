@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AOS2 fight log</title>
+  <!-- The game's story pane (AOS2 templates/game.html, section.feed #chat)
+       with its own stylesheets, holding one real fight from a save
+       (log/fight.json, written by tools/export_log.py). Each line is drawn as
+       the game's static/js/chat/feed.js drawLine draws it: the same classes,
+       the same run-on narration, the dice emoji as .stat-icon, and full names
+       marked by the game's own names.js. Embedded in the homepage. -->
+  <link rel="stylesheet" href="static/css/chat.css">
+  <link rel="stylesheet" href="static/css/game.css">
+  <style>
+    /* The pane alone fills the frame. */
+    .game { display: flex; flex: 1; min-height: 0; }
+    .game > .feed { flex: 1; }
+  </style>
+</head>
+<body>
+  <main class="game">
+    <section class="feed" aria-label="Story">
+      <div class="scroll" id="chat" tabindex="0"></div>
+    </section>
+  </main>
+  <script type="module">
+    import { markNames } from "./static/js/chat/names.js";
+
+    const chatEl = document.getElementById("chat");
+    const element = (tag, className, text) => {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    };
+    // feed.js withIcons: a roll's stat emoji drawn flat in the line's colour.
+    const EMOJI = /(\p{Extended_Pictographic}️?)/u;
+    const withIcons = (node) => {
+      const text = node.textContent;
+      if (!text.startsWith("⚂")) return node;
+      node.textContent = "";
+      for (const part of text.split(EMOJI)) {
+        if (part) node.appendChild(EMOJI.test(part) ? element("span", "stat-icon", part) : document.createTextNode(part));
+      }
+      return node;
+    };
+    // feed.js narrationToContinue: narration runs on from narration earlier
+    // in the same turn, past the player's echoed line.
+    const narrationToContinue = () => {
+      let el = chatEl.lastElementChild;
+      while (el && el.classList.contains("muted")) el = el.previousElementSibling;
+      return el && el.classList.contains("dialogue") ? el : null;
+    };
+
+    const { people, lines } = await (await fetch("log/fight.json")).json();
+    const state = { scene: { actors: people.map((name) => ({ name })) } };
+    let turn = null, turnHasNarration = false;
+    for (const line of lines) {
+      if (line.turn !== turn) { turn = line.turn; turnHasNarration = false; }
+      const tone = (line.tone ? ` tone-${line.tone}` : "") + (line.kind ? ` alert-${line.kind}` : "");
+      const isNarration = line.type === "dialogue" && !tone;
+      const continuing = isNarration && turnHasNarration && narrationToContinue();
+      if (continuing) {
+        continuing.appendChild(document.createTextNode("\n\n" + line.text));
+        markNames(continuing, state);
+      } else {
+        const el = withIcons(element("div", `line ${line.type || "info"}${tone}`, line.text));
+        if (line.type !== "muted") markNames(el, state);
+        chatEl.appendChild(el);
+      }
+      if (isNarration) turnHasNarration = true;
+    }
+  </script>
+</body>
+</html>

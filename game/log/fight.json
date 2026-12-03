@@ -1,0 +1,267 @@
+{
+"people": [
+"Liesl Pike",
+"Varek the Unseen",
+"Fenn Inkwell"
+],
+"lines": [
+{
+"text": "Penddu Keep — The Clockwork Chamber",
+"type": "announce",
+"tone": "arrival",
+"kind": "arrived_in_room",
+"turn": 81
+},
+{
+"text": "You step into the Clockwork Chamber; a massive clockwork mechanism fills the centre, gears and cogs spinning erratically with a sickly green glow, and the Guardian's Embrace lies on the floor nearby. Liesl Pike stands with a spear raised, eyes on you and ready to move; Varek the Unseen holds a cudgel, rigid and watching only you; Fenn Inkwell leans on his cudgel, half-turned toward the mechanism and glancing at you. A single door is the only way out.",
+"type": "dialogue",
+"turn": 81
+},
+{
+"text": "Exits: a door north to Stairs (3F).",
+"type": "system",
+"tone": "facts",
+"turn": 81
+},
+{
+"text": "Items: Guardian's Embrace.",
+"type": "system",
+"tone": "facts",
+"turn": 81
+},
+{
+"text": "You are in a fight.\nRound 1 -- Lown Vance acts first.",
+"type": "announce",
+"tone": "combat",
+"kind": "fight_begins",
+"turn": 81
+},
+{
+"text": "Liesl Pike steps forward, hand going to her spear as she turns hostile and the fight begins, and she spits, \"You owe the clockwork blood.\"",
+"type": "dialogue",
+"turn": 81
+},
+{
+"text": "> I Sanguine Slash Varek",
+"type": "muted",
+"turn": 82
+},
+{
+"text": "✦ Lown Vance uses the Blade of the Sanguine Edge.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ Lown Vance calls on the Blade of the Sanguine Edge's Sanguine Slash. When used: it takes a fifth of your whole health's worth of cutting from whoever you aim it at. Uses: once per long rest.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ Varek the Unseen loses 4 Health (22 to 18).",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ Varek the Unseen is now lightly injured.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ Varek the Unseen gives up the fight.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "⚂💪 Liesl Pike rolls 11 + 0 (strength 10, +0) = 11 against Lown Vance's defence of 12 -- not enough.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ Liesl Pike misses Lown Vance.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "⚂💪 Fenn Inkwell rolls 14 + 2 (strength 14 (12+2), +2) = 16 against Lown Vance's defence of 12 -- enough.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ Lown Vance loses 6 Health (20 to 14).",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ The Emberguard Cloak's Fire Retaliation: When struck: it takes a fifth of your whole health's worth of fire from whoever struck you. Uses: once per long rest.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ Fenn Inkwell loses 4 Health (7 to 3; 4 fire).",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ Lown Vance is now lightly injured.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "✦ Fenn Inkwell is now injured.",
+"type": "system",
+"turn": 82
+},
+{
+"text": "Your sanguine slash cuts into Varek; the katana bites deep enough that blood wells along his jaw and he staggers, now lightly injured. Varek drops his cudgel and gives up the fight, hands half-raised, waiting. Liesl lunges with her spear and the thrust goes wide. Fenn swings his cudgel and it crushes into you—bone-splitting force that opens a deep, bloody wound; you are now lightly injured. The Emberguard Cloak flares as its fire retaliation ignites, and a sheet of searing flame roars across Fenn, ripping flesh and armour so badly he reels under a devastating wound and collapses into injured silence.",
+"type": "dialogue",
+"turn": 82
+},
+{
+"text": "Round 2: your turn.",
+"type": "announce",
+"tone": "round",
+"kind": "your_turn",
+"turn": 82
+},
+{
+"text": "> I Life Drain Liesl",
+"type": "muted",
+"turn": 83
+},
+{
+"text": "✦ Lown Vance uses the Vein of the Blooded.",
+"type": "system",
+"turn": 83
+},
+{
+"text": "✦ Lown Vance calls on the Vein of the Blooded's Life Drain. When used: it takes 15% (rounded up) of the whole health your level gives of bleeding from up to two people you name, and gives you back 25% of the damage it does.",
+"type": "system",
+"turn": 83
+},
+{
+"text": "✦ Liesl Pike loses 3 Health (8 to 5).",
+"type": "system",
+"turn": 83
+},
+{
+"text": "✦ Lown Vance gains 1 Health (14 to 15).",
+"type": "system",
+"turn": 83
+},
+{
+"text": "✦ Liesl Pike is now lightly injured.",
+"type": "system",
+"turn": 83
+},
+{
+"text": "⚂💪 Liesl Pike rolls 10 + 0 (strength 10, +0) = 10 against Lown Vance's defence of 12 -- not enough.",
+"type": "system",
+"turn": 83
+},
+{
+"text": "✦ Liesl Pike misses Lown Vance.",
+"type": "system",
+"turn": 83
+},
+{
+"text": "⚂💪 Fenn Inkwell rolls 2 + 2 (strength 14 (12+2), +2) = 4 against Lown Vance's defence of 12 -- not enough.",
+"type": "system",
+"turn": 83
+},
+{
+"text": "✦ Fenn Inkwell misses Lown Vance.",
+"type": "system",
+"turn": 83
+},
+{
+"text": "You plunge the Vein of the Blooded into Liesl; the siphon tears out a deep, bloody wound from her and a measure of her strength slides back into you, leaving her staggered and newly lightly injured. Liesl lunges with her spear and the thrust sails wide, missing you. Fenn swings his cudgel and it comes up short, missing you as well.",
+"type": "dialogue",
+"turn": 83
+},
+{
+"text": "Round 3: your turn.",
+"type": "announce",
+"tone": "round",
+"kind": "your_turn",
+"turn": 83
+},
+{
+"text": "> I cut Liesl down",
+"type": "muted",
+"turn": 84
+},
+{
+"text": "⚂💪 You roll 20 + 1 (strength 12, +1) = 21 against Liesl Pike's defence of 12 -- a natural hit.",
+"type": "system",
+"turn": 84
+},
+{
+"text": "✦ Liesl Pike loses 5 Health (5 to 0) and dies.",
+"type": "system",
+"turn": 84
+},
+{
+"text": "⚂💪 Fenn Inkwell rolls 3 + 2 (strength 14 (12+2), +2) = 5 against Lown Vance's defence of 12 -- not enough.",
+"type": "system",
+"turn": 84
+},
+{
+"text": "✦ Fenn Inkwell misses Lown Vance.",
+"type": "system",
+"turn": 84
+},
+{
+"text": "You drive the Sanguine Edge through Liesl Pike's chest; the blade passes cleanly beneath her breastbone, blood wells and pours, ribs splinter where the edge meets bone, and she falls, finished and not getting up. Varek the Unseen says, a few thin words, and they are the sort of thing old men say when the world tilts. Fenn Inkwell swings his cudgel at you and it comes away from empty air, a miss.",
+"type": "dialogue",
+"turn": 84
+},
+{
+"text": "Round 4: your turn.",
+"type": "announce",
+"tone": "round",
+"kind": "your_turn",
+"turn": 84
+},
+{
+"text": "+8 XP for killing Liesl Pike.",
+"type": "announce",
+"tone": "arrival",
+"kind": "xp",
+"turn": 84
+},
+{
+"text": "> I slice Fenn",
+"type": "muted",
+"turn": 85
+},
+{
+"text": "⚂💪 You roll 20 + 1 (strength 12, +1) = 21 against Fenn Inkwell's defence of 10 -- a natural hit.",
+"type": "system",
+"turn": 85
+},
+{
+"text": "✦ Fenn Inkwell loses 3 Health (3 to 0) and dies.",
+"type": "system",
+"turn": 85
+},
+{
+"text": "Your katana slices through Fenn Inkwell; the blade tears cleanly into chest and lung, blood pours out and he collapses, the wound wide and mortal — he is dead.  \nVarek the Unseen utters a short, choked word just as you finished, exactly as you said it.",
+"type": "dialogue",
+"turn": 85
+},
+{
+"text": "The fight is over.",
+"type": "announce",
+"tone": "calm",
+"kind": "fight_ends",
+"turn": 85
+},
+{
+"text": "+10 XP for killing Fenn Inkwell.",
+"type": "announce",
+"tone": "arrival",
+"kind": "xp",
+"turn": 85
+}
+]
+}

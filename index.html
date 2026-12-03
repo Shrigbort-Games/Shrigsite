@@ -101,14 +101,9 @@
     .lede { font-size: clamp(17px, 2vw, 20px); max-width: 760px; color: var(--text); }
     .lede em { color: var(--warn); font-style: normal; }
 
-    /* pitch */
-    .pitch-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 48px; align-items: center; }
-    .pull {
-      border-left: 3px solid var(--warn); padding: 8px 0 8px 20px; margin: 0;
-      font-size: 20px; color: var(--text);
-    }
-    .pull cite { display: block; margin-top: 10px; color: var(--muted); font-style: normal; font-size: 14px; }
-    @media (max-width: 820px) { .pitch-grid { grid-template-columns: 1fr; gap: 32px; } }
+    /* the fight log: the game's own story pane, scrolled inside its frame */
+    .log-view { margin-top: 32px; border: 0; background: none; }
+    .log-frame { display: block; width: 100%; height: min(600px, 75vh); border: 0; background: #000; }
 
     figure { margin: 0; border: 2px solid var(--line); background: var(--panel); }
     figcaption { padding: 12px 14px; color: var(--muted); font-size: 14px; border-top: 2px solid var(--line); }
@@ -162,18 +157,19 @@
 
   <main>
     <section id="game">
-      <div class="wrap pitch-grid">
+      <div class="wrap">
         <div>
           <p class="kicker">The game</p>
           <h2>A tabletop RPG with a narrator that never runs out of world.</h2>
           <p class="lede">Type what your character does, in plain words. A narrator describes what happens. Underneath it, a <em>real rules engine</em> rolls the dice, tracks every wound, charge and grudge, and decides what is actually true. The prose can be wild. The facts can't be fudged.</p>
           <p class="lede">Talk a ghoul out of a fight. Carve a word into a door. Tie a hair around a rag doll and stab it from far away. If you can say it, the game will rule on it.</p>
         </div>
-        <blockquote class="pull">
-          "The hungry porcelain-masked ghoul stops. She lowers whatever edge she had raised, takes a step back, and issues a thin, puzzled sound that slowly softens until it is almost a whimper."
-          <cite>From a playtest log, after a crushing persuade roll.</cite>
-        </blockquote>
       </div>
+      <figure class="wrap log-view">
+        <!-- The game's story pane (game/log.html): one real fight, as the log shows it. -->
+        <iframe class="log-frame" src="/game/log.html" loading="lazy"
+                title="A fight from a real playthrough, as the game's log shows it: the Clockwork Chamber, Penddu Keep."></iframe>
+      </figure>
     </section>
 
     <section id="world">
@@ -199,7 +195,6 @@
             </div>
             <button class="world-c" id="world-c" type="button" title="C: back onto the player, as in the game">C</button>
           </div>
-          <figcaption id="world-caption">Rendered in-engine, not mocked up. Captured from the game's world viewer.</figcaption>
         </figure>
       </div>
     </section>
@@ -263,8 +258,6 @@
       if (!drawn) { fallback(); return; }
       stage.classList.add("live");
       stage.parentElement.classList.add("live");
-      document.getElementById("world-caption").textContent =
-        "Live: the game's own world viewer, running in your browser on a small piece of a generated world.";
       if (matchMedia("(pointer: coarse)").matches) {
         document.getElementById("world-hint").textContent = "Drag sideways to pan";
       }

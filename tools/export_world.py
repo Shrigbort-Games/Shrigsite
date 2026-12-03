@@ -35,6 +35,7 @@ SITE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Paths relative to AOS2's static/. game/map.html runs it, unchanged.
 ENTRY = "js/viewer/main.js"
 STATIC_EXTRA = ["js/title-ocean.js", "js/title-banner.js",   # the start screen, for the homepage's hero
+                "js/chat/names.js",                       # names marked in the homepage's log window
                 "css/chat.css", "css/game.css", "css/dungeon.css", "css/fonts.css",
                 "font/ShareTechMono-Regular.ttf"]
 IMPORT = re.compile(r"""(?:import|export)[^;]*?from\s*["']([^"']+)["']"""
@@ -108,9 +109,9 @@ def main():
     parser.add_argument("--code-only", action="store_true", help="only re-copy the viewer code")
     parser.add_argument("--without", nargs="*", default=[],
                         help="weather kinds to leave out of the snapshot (default: none)")
-    parser.add_argument("--fog-scale", type=float, default=0.35,
+    parser.add_argument("--fog-scale", type=float, default=0.65,
                         help="multiply each fog row's intensity by this, for a light haze "
-                             "(default: 0.35, which takes the game's 0.7 to about 0.25)")
+                             "(default: 0.65, which takes the game's 0.7 to about 0.45)")
     parser.add_argument("--keep-weather", action="store_true",
                         help="keep the weather already in game/world/map.json instead of the world's current sky")
     args = parser.parse_args()
