@@ -3,7 +3,7 @@
 // optional [data-world-speed] buttons and [data-world-clock] readout.
 import { createRenderer } from "./render.js";
 
-const SPEEDS = { pause: 0, "1": 4, "4": 16, "16": 64, "64": 256 }; // sim steps per second
+const SPEEDS = { pause: 0, "1": 4, "4": 16, "16": 64 }; // sim steps per second
 const TIERS = [
   { scale: 1.0, vox: 1 / 340, steps: 220 },
   { scale: 0.85, vox: 1 / 320, steps: 190 },
@@ -150,7 +150,8 @@ export function mountWorld(root) {
         rot = qnorm(qmul(rot, qaxis([0, 1, 0], dt * (reduced ? 0.02 : 0.06) / zoom)));
       }
     }
-    cloudT += dt * (speedKey === "pause" ? 0.15 : 1);
+    // Weather runs on the same clock as the world: 4× time, 4× weather.
+    cloudT += dt * SPEEDS[speedKey] / SPEEDS["1"];
 
     if (renderer.ready()) {
       const R = qmat(rot);
