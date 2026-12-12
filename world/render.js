@@ -97,17 +97,13 @@ function makeTex(gl) {
 
 // Tileable value noise, 32³, sampled with hardware trilinear filtering.
 function makeNoise(gl) {
-  // R is the terrain noise; G, B, A are an independent vector for warping.
-  const S = 32, data = new Uint8Array(S * S * S * 4);
-  let seed = 1234567, seed2 = 7654321;
-  for (let i = 0; i < S * S * S; i++) {
-    seed = (seed * 1103515245 + 12345) >>> 0; data[i * 4] = seed >>> 24;
-    for (let c = 1; c < 4; c++) { seed2 = (seed2 * 1664525 + 1013904223) >>> 0; data[i * 4 + c] = seed2 >>> 24; }
-  }
+  const S = 32, data = new Uint8Array(S * S * S);
+  let seed = 1234567;
+  for (let i = 0; i < data.length; i++) { seed = (seed * 1103515245 + 12345) >>> 0; data[i] = seed >>> 24; }
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_3D, t);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, S, S, S, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, S, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, data);
   for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, p, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
