@@ -91,7 +91,7 @@
     .btn:hover, .btn:focus-visible { background: var(--accent); color: #000; outline: none; }
     .btn.primary { background: var(--accent); color: #000; }
     .btn.primary:hover, .btn.primary:focus-visible { background: var(--warn); border-color: var(--warn); }
-    .hint { position: absolute; z-index: 1; bottom: 14px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 4px 10px; background: #000c; color: var(--muted); font-size: 13px; text-align: center; pointer-events: none; }
+    .hint { position: absolute; z-index: 1; bottom: 14px; left: 50%; transform: translateX(-50%); width: max-content; margin: 0; color: var(--text); opacity: 0.6; font-size: 13px; letter-spacing: 2px; text-shadow: 0 0 4px #000, 0 0 8px #000, 0 0 12px #000; text-align: center; pointer-events: none; }
 
     /* ---------- sections ---------- */
     section { padding: 96px 0; border-top: 1px solid #0f2219; }
@@ -152,7 +152,7 @@
       <a class="btn primary" href="#world">See the world</a>
       <a class="btn" href="mailto:shrigbortstudios@proton.me">Contact us</a>
     </div>
-    <p class="hint">Every word on that sea was narrated in a real playthrough. Click the water.</p>
+    <p class="hint">Click the water</p>
   </header>
 
   <main>
@@ -271,7 +271,7 @@
       stage.classList.add("live");
       stage.parentElement.classList.add("live");
       if (matchMedia("(pointer: coarse)").matches) {
-        document.getElementById("world-hint").textContent = "Drag sideways to pan";
+        document.getElementById("world-hint").textContent = "Drag sideways to pan · pinch to zoom · twist to turn";
       }
       // C, as pressed on the map itself (the game's core/input.js).
       document.getElementById("world-c").addEventListener("click", () => {
