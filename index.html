@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shrigbort Studios</title>
+  <meta name="description" content="Shrigbort Studios makes games. Now in the works: Age of Shrigbort 2, a narrated tabletop-style RPG where the world is written as you play and the dice are real.">
+  <meta name="theme-color" content="#000000">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://shrigsite.vercel.app/">
+  <meta property="og:title" content="Shrigbort Studios">
+  <meta property="og:description" content="We make games. Now in the works: Age of Shrigbort 2.">
+  <meta property="og:image" content="https://shrigsite.vercel.app/assets/og-studio.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Shrigbort Studios, in white type on black.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://shrigsite.vercel.app/assets/og-studio.png">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Crect x='2' y='2' width='28' height='28' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' fill='%23fff' text-anchor='middle'%3ES%3C/text%3E%3C/svg%3E">
+  <link rel="preload" href="/game/static/font/ShareTechMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <style>
+    @font-face { font-family: "Share Tech Mono"; src: url("/game/static/font/ShareTechMono-Regular.ttf") format("truetype"); font-display: swap; }
+    :root { --bg: #000; --text: #f2f2f2; --muted: #8a8a8a; --line: #2a2a2a; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: "Share Tech Mono", ui-monospace, monospace;
+      font-size: 17px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--text); }
+    img { max-width: 100%; display: block; }
+    .wrap { width: min(760px, 100% - 40px); margin-inline: auto; }
+
+    header { padding: 18vh 0 12vh; border-bottom: 1px solid var(--line); }
+    .mark { margin: 0; font-weight: normal; font-size: clamp(28px, 6vw, 52px); letter-spacing: 0.18em; text-transform: uppercase; line-height: 1.1; }
+    .about { margin: 20px 0 0; color: var(--muted); max-width: 520px; }
+
+    .feed { padding: 64px 0 96px; }
+    .label { margin: 0 0 24px; color: var(--muted); font-size: 13px; letter-spacing: 0.25em; text-transform: uppercase; }
+    .card { border: 1px solid var(--line); transition: border-color .2s; }
+    .card + .card { margin-top: 32px; }
+    .card:hover, .card:focus-within { border-color: var(--text); }
+    .card a { display: block; text-decoration: none; color: inherit; outline: none; }
+    .card img { width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; filter: grayscale(1) contrast(1.1); transition: filter .3s; border-bottom: 1px solid var(--line); }
+    .card:hover img, .card:focus-within img { filter: none; }
+    .card .body { padding: 20px 24px 24px; }
+    .meta { margin: 0; color: var(--muted); font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase; }
+    .card h2 { margin: 6px 0 8px; font-weight: normal; font-size: 26px; letter-spacing: 0.04em; }
+    .card p.pitch { margin: 0 0 16px; color: #c8c8c8; }
+    .more { font-size: 14px; letter-spacing: 0.15em; text-transform: uppercase; border-bottom: 1px solid currentColor; }
+    @media (max-width: 480px) { .mark { letter-spacing: 0.1em; } .card .body { padding: 16px 18px 20px; } }
+    @media (prefers-reduced-motion: reduce) { .card, .card img { transition: none; } }
+
+    footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
+    footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1 class="mark">Shrigbort Studios</h1>
+      <p class="about">We make games.</p>
+    </div>
+  </header>
+
+  <main class="feed">
+    <div class="wrap">
+      <p class="label">Games</p>
+
+      <article class="card">
+        <a href="/shrigbort-2">
+          <img src="/assets/og-title.png" width="1200" height="630"
+               alt="The Age of Shrigbort 2 title screen: the name run through by a sword, over a sea of narrated text.">
+          <div class="body">
+            <p class="meta">In development · RPG</p>
+            <h2>Age of Shrigbort 2</h2>
+            <p class="pitch">A tabletop RPG with a narrator that never runs out of world. Say anything. Roll for it.</p>
+            <span class="more">Read more →</span>
+          </div>
+        </a>
+      </article>
+    </div>
+  </main>
+
+  <footer id="contact">
+    <div class="wrap">
+      <span>Contact: <a href="mailto:shrigbortstudios@proton.me">shrigbortstudios@proton.me</a></span>
+      <span>&copy; <span id="year">2026</span> Shrigbort Studios</span>
+    </div>
+  </footer>
+  <script>document.getElementById("year").textContent = new Date().getFullYear();</script>
+</body>
+</html>
