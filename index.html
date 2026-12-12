@@ -42,6 +42,10 @@
     .hero-text { position: relative; padding-top: 18vh; pointer-events: none; }
     .world-bar { position: absolute; left: 0; right: 0; bottom: 28px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; letter-spacing: 0.15em; text-transform: uppercase; }
     .clock { font-variant-numeric: tabular-nums; }
+    .bar-right { display: flex; gap: 10px; align-items: center; }
+    .recenter { font: inherit; color: var(--muted); background: rgba(0,0,0,.5); border: 1px solid var(--line); width: 38px; height: 38px; padding: 0; cursor: pointer; }
+    .recenter:hover { color: var(--text); border-color: var(--text); }
+    .recenter:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
     .speeds { display: flex; border: 1px solid var(--line); }
     .speeds button { font: inherit; letter-spacing: 0.1em; color: var(--muted); background: rgba(0,0,0,.5); border: 0; padding: 8px 12px; cursor: pointer; min-width: 44px; min-height: 36px; }
     .speeds button + button { border-left: 1px solid var(--line); }
@@ -83,12 +87,15 @@
     </div>
     <div class="wrap world-bar">
       <span class="clock" data-world-clock aria-live="off">—</span>
+      <span class="bar-right">
+      <button type="button" class="recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre">C</button>
       <span class="speeds" role="group" aria-label="Timescale">
         <button type="button" data-world-speed="pause" aria-label="Pause">❚❚</button>
         <button type="button" data-world-speed="1">1×</button>
         <button type="button" data-world-speed="4">4×</button>
         <button type="button" data-world-speed="16">16×</button>
         <button type="button" data-world-speed="64">64×</button>
+      </span>
       </span>
     </div>
   </header>

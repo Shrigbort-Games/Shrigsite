@@ -108,7 +108,7 @@ float cloudDensity(vec3 d, float lat) {
   // Wet belts (equator, mid-latitude storm tracks) are cloudier.
   float belt = 0.55 + 0.35 * exp(-pow(lat / 0.2, 2.0)) + 0.25 * exp(-pow((abs(lat) - 0.95) / 0.2, 2.0))
              - 0.25 * exp(-pow((abs(lat) - 0.45) / 0.12, 2.0));
-  return smoothstep(0.54, 0.7, n * belt + 0.14);
+  return smoothstep(0.48, 0.78, n * belt + 0.14);
 }
 
 // Volumetric clouds: a soft density field marched through a shell above the
@@ -139,7 +139,7 @@ vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
     if (cov <= 0.0) continue;
     // Billows: 3D noise carves the tops; thick cover reaches higher.
     float billow = noise(q * 4.0 + vec3(0.0, uCloudT * 0.01, 0.0));
-    cov *= smoothstep(0.3, 0.62, noise(q * 1.5 + 2.0));
+    cov *= smoothstep(0.2, 0.75, noise(q * 1.5 + 2.0));
     float top = 0.25 + 0.75 * cov * (0.6 + 0.8 * billow);
     float dens = cov * smoothstep(0.0, 0.12, hf) * smoothstep(top, top - 0.25, hf);
     if (dens <= 0.0) continue;
@@ -154,13 +154,14 @@ vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
   return vec4(acc * 0.82, alpha);
 }
 
-// Monochrome phosphor, in Age of Shrigbort 2's green (#5dffa6, highlights
+// Monochrome phosphor, after Age of Shrigbort 2's green (#5dffa6) nudged
+// toward blue (#54f2cc), highlights
 // #d6ffdc, black #000801).
 vec3 phosphor(vec3 c) {
   float L = dot(c, vec3(0.30, 0.55, 0.15));
   L = pow(clamp(L, 0.0, 1.2), 0.85);
-  vec3 g = vec3(0.0, 0.031, 0.004) + vec3(0.365, 1.0, 0.651) * smoothstep(0.0, 1.0, L * 0.85 + 0.03);
-  return mix(g, vec3(0.839, 1.0, 0.863), smoothstep(0.75, 1.0, L));
+  vec3 g = vec3(0.0, 0.03, 0.026) + vec3(0.33, 0.95, 0.8) * smoothstep(0.0, 1.0, L * 0.85 + 0.03);
+  return mix(g, vec3(0.82, 1.0, 0.95), smoothstep(0.8, 1.1, L));
 }
 
 void main() {
@@ -235,8 +236,11 @@ void main() {
     vec4 B = simB(uv);
     vec3 base = B.rgb;
     // Ice sheets, and snow on cold peaks.
-    float snow = max(smoothstep(0.03, 0.25, hitA.a), smoothstep(0.24, 0.12, hitA.g) * smoothstep(0.6, 1.4, hitA.r));
-    base = mix(base, vec3(0.93, 0.95, 0.98), snow);
+    // Ice: thin at the edges, dense and bright toward the centre of a sheet.
+    float iceAmt = smoothstep(0.02, 0.2, hitA.a);
+    float iceCore = smoothstep(0.1, 2.0, hitA.a);
+    float snow = max(iceAmt, smoothstep(0.24, 0.12, hitA.g) * smoothstep(0.6, 1.4, hitA.r) * 0.7);
+    base = mix(base, vec3(0.5, 0.56, 0.62) + 0.4 * iceCore, snow);
     float jitter = hash3(floor(hitC / uVox)) * 0.12 - 0.06;
     base *= 1.0 + jitter;
     float ao = mix(0.55, 1.0, smoothstep(3.0 * uVox, 0.0, hitDepth));
@@ -245,7 +249,7 @@ void main() {
     float side = mix(0.8, 1.0, smoothstep(0.35, 0.95, abs(dot(hitN, up))));
     // High ground catches more light, so ranges stand out.
     float alt = smoothstep(1.0, 1.06, length(hitC));
-    col = base * sunLight(hitN, up) * ao * side * (1.25 + 0.5 * alt);
+    col = base * sunLight(hitN, up) * ao * side * mix(1.25 + 0.5 * alt, 1.0, snow);
     surfP = hitC;
   } else if (tSea.x > 0.0) {
     vec3 sp = ro + rd * tSea.x;
@@ -257,17 +261,17 @@ void main() {
     float depth = -A.r;
     float shallow = smoothstep(0.5, 0.0, depth);
     vec3 water = mix(vec3(0.05, 0.12, 0.3), vec3(0.15, 0.42, 0.5), shallow);
-    float seaIce = smoothstep(0.13, 0.07, A.g);
+    float seaIce = smoothstep(0.15, 0.0, A.g) * 0.85;
     // Waves: each water block gets its own tilt and brightness, drifting with
     // time, so the sea reads as moving voxels rather than glass.
     vec3 wq = q * 6.0 + vec3(uTime * 0.05, 0.0, uTime * 0.035);
     vec3 tilt = vec3(noise(wq), noise(wq + 4.1), noise(wq + 8.3)) - 0.5;
-    vec3 wn = normalize(up + tilt * 0.55);
+    vec3 wn = normalize(up + tilt * 0.3);
     float swell = noise(q * 2.2 + vec3(0.0, uTime * 0.02, 0.0));
     water *= 0.78 + 0.4 * swell + (hash3(floor(sp / uVox)) - 0.5) * 0.12;
     float diff = max(dot(wn, uSun), 0.0);
     vec3 h = normalize(uSun - rd);
-    float spec = pow(max(dot(wn, h), 0.0), 60.0) * 0.6 * (1.0 - seaIce);
+    float spec = pow(max(dot(wn, h), 0.0), 220.0) * 0.5 * (1.0 - seaIce);
     float fres = pow(1.0 - max(dot(up, -rd), 0.0), 4.0);
     vec3 ice = vec3(0.85, 0.9, 0.95);
     col = mix(water, ice, seaIce) * (diff * 0.9 + 0.1) + spec + fres * vec3(0.25, 0.45, 0.8) * 0.5 * (0.2 + diff);

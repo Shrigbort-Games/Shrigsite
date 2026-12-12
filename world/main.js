@@ -50,7 +50,10 @@ export function mountWorld(root) {
 
   // Rotation: one-finger / mouse drag with inertia; pinch (two fingers, or
   // a trackpad pinch) zooms. Slow spin when left alone.
-  let yaw = 0.6, pitch = 0.32, vYaw = 0, vPitch = 0, idleAt = 0, zoom = 1, zoomTarget = 1;
+  // Orientation is a quaternion (planet -> view), so it turns freely in any
+  // direction with no stops at the poles. Dragging turns it about screen axes.
+  const HOME = qmul(qaxis([1, 0, 0], 0.32), qaxis([0, 1, 0], 0.6));
+  let rot = HOME.slice(), spin = [0, 0, 0], spinning = true, homing = null, zoom = 1, zoomTarget = 1;
   const pts = new Map();
   let pinchD = 0;
   const dragging = () => pts.size > 0;
@@ -58,7 +61,7 @@ export function mountWorld(root) {
   canvas.addEventListener("pointerdown", (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch {}
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    vYaw = vPitch = 0;
+    spin = [0, 0, 0]; spinning = false; homing = null;
     if (pts.size === 2) pinchD = spread();
   });
   canvas.addEventListener("pointermove", (e) => {
@@ -74,14 +77,14 @@ export function mountWorld(root) {
     const k = 4 / canvas.clientHeight / zoom;
     const dx = (e.clientX - p.x) * k, dy = (e.clientY - p.y) * k;
     p.x = e.clientX; p.y = e.clientY;
-    yaw += dx; pitch = clamp(pitch + dy, -1.4, 1.4);
-    vYaw = dx * 60; vPitch = dy * 60;
+    const ang = Math.hypot(dx, dy);
+    if (ang > 0) rot = qnorm(qmul(qaxis([dy / ang, dx / ang, 0], ang), rot));
+    spin = [dy * 60, dx * 60, 0];
   });
   const end = (e) => {
     pts.delete(e.pointerId);
     if (pts.size < 2) pinchD = 0;
-    if (pts.size === 1) vYaw = vPitch = 0;
-    idleAt = performance.now();
+    if (pts.size === 1) spin = [0, 0, 0];
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
@@ -95,6 +98,10 @@ export function mountWorld(root) {
   let gestureStart = 1;
   canvas.addEventListener("gesturestart", (e) => { e.preventDefault(); gestureStart = zoomTarget; });
   canvas.addEventListener("gesturechange", (e) => { e.preventDefault(); zoomTarget = clamp(gestureStart * e.scale, 1, 5); });
+  const recenter = root.querySelector("[data-world-recenter]");
+  if (recenter) recenter.addEventListener("click", () => {
+    homing = { from: rot.slice(), t: 0 }; spin = [0, 0, 0]; spinning = true; zoomTarget = 1;
+  });
   canvas.addEventListener("dblclick", () => { zoomTarget = zoomTarget > 1.5 ? 1 : 2.5; });
 
   // Pause everything when the hero is off screen or the tab is hidden.
@@ -128,14 +135,25 @@ export function mountWorld(root) {
 
     zoom += (zoomTarget - zoom) * Math.min(1, dt * 10);
     if (!dragging()) {
-      yaw += vYaw * dt; pitch = clamp(pitch + vPitch * dt, -1.4, 1.4);
-      vYaw *= Math.pow(0.04, dt); vPitch *= Math.pow(0.04, dt);
-      if (now - idleAt > 1500) yaw += dt * (reduced ? 0.02 : 0.06) / zoom;
+      // Fling: keep turning after release, slowing down.
+      const w = Math.hypot(...spin) * dt;
+      if (w > 1e-6) rot = qnorm(qmul(qaxis(norm(spin), w), rot));
+      const k = Math.pow(0.04, dt);
+      spin = spin.map((v) => v * k);
+      if (homing) {
+        homing.t = Math.min(1, homing.t + dt / 0.9);
+        const e = homing.t * homing.t * (3 - 2 * homing.t);
+        rot = slerp(homing.from, HOME, e);
+        if (homing.t >= 1) homing = null;
+      } else if (spinning) {
+        // Slow turn about the planet's own axis.
+        rot = qnorm(qmul(rot, qaxis([0, 1, 0], dt * (reduced ? 0.02 : 0.06) / zoom)));
+      }
     }
     cloudT += dt * (speedKey === "pause" ? 0.15 : 1);
 
     if (renderer.ready()) {
-      const R = rotation(yaw, pitch);
+      const R = qmat(rot);
       const sunV = norm([-0.55, 0.42, 0.72]);
       const sun = mulT(R, sunV);
       const aspect = canvas.width / canvas.height;
@@ -162,15 +180,32 @@ function resize(canvas, scale) {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 }
 
+// Quaternions [x, y, z, w].
+function qaxis(a, t) { const s = Math.sin(t / 2); return [a[0] * s, a[1] * s, a[2] * s, Math.cos(t / 2)]; }
+function qmul(a, b) {
+  return [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+  ];
+}
+function qnorm(q) { const l = Math.hypot(...q) || 1; return q.map((v) => v / l); }
+function slerp(a, b, t) {
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (d < 0) { b = b.map((v) => -v); d = -d; }
+  if (d > 0.9995) return qnorm(a.map((v, i) => v + (b[i] - v) * t));
+  const th = Math.acos(d), s = Math.sin(th);
+  const wa = Math.sin((1 - t) * th) / s, wb = Math.sin(t * th) / s;
+  return a.map((v, i) => v * wa + b[i] * wb);
+}
 // Planet -> view rotation, row-major 3×3. Passing it row-major to a
 // column-major uniform hands the shader its transpose (view -> planet).
-function rotation(yaw, pitch) {
-  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  // Rx(pitch) · Ry(yaw)
+function qmat([x, y, z, w]) {
   return [
-    [cy, 0, sy],
-    [sp * sy, cp, -sp * cy],
-    [-cp * sy, sp, cp * cy],
+    [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+    [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+    [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
   ];
 }
 
