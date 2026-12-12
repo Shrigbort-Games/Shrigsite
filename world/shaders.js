@@ -336,8 +336,8 @@ void main() {
     float h1 = surfaceR(normalize(up + t1 * e), Ad);
     float h2 = surfaceR(normalize(up + t2 * e), Ad);
     vec3 sn = normalize(up - t1 * (h1 - h0) / e - t2 * (h2 - h0) / e);
-    // Lighting reads the relief exaggerated, so low hills still model.
-    vec3 ln = normalize(up - (t1 * (h1 - h0) + t2 * (h2 - h0)) * (2.6 / e));
+    // Lighting reads the relief a little exaggerated, so low hills still model.
+    vec3 ln = normalize(up - (t1 * (h1 - h0) + t2 * (h2 - h0)) * (1.4 / e));
     // Steep, broken ground: fade out the per-cube detail there.
     float steep = smoothstep(0.08, 0.45, 1.0 - dot(sn, up));
     float level = 1.0 - steep;
@@ -351,9 +351,11 @@ void main() {
     // On level ground each cube's own faces take the sun, so blocks have a
     // lit side and a shaded side; on slopes the smooth surface wins.
     vec3 lnF = normalize(mix(ln, hitN, 0.18 * level));
-    float diff = max(dot(lnF, uSun), 0.0);
-    // Soft sun shadows: walk toward the sun over the height field and keep
-    // the tightest clearance; ridges throw shade across the valleys.
+    // Broad, soft sunlight: wrapped diffuse, so faces turned slightly away
+    // still catch light the way a big bright sky lights real terrain.
+    float diff = clamp((dot(lnF, uSun) + 0.45) / 1.45, 0.0, 1.0);
+    // Faint, wide-penumbra sun shadows from the height field: only real
+    // ridges shade their lee, and never into blackness.
     float sh = 1.0;
     vec3 sT = normalize(uSun - up * dot(uSun, up) + 1e-5);
     float sUp = max(dot(uSun, up), 0.05);
@@ -361,15 +363,15 @@ void main() {
     for (int k = 1; k <= 4; k++) {
       float dist = uVox * float(k * k) * 2.5;
       float ray = h0 + dist * slope;
-      float clear = (ray - surfaceR(normalize(up + sT * dist), Ad)) / (dist * 0.35);
+      float clear = (ray - surfaceR(normalize(up + sT * dist), Ad)) / (dist * 1.0);
       sh = min(sh, clamp(clear + 0.5, 0.0, 1.0));
     }
     sh = smoothstep(0.0, 1.0, sh);
     float day = smoothstep(-0.25, 0.25, dot(up, uSun));
     // Sky from above, a little warm bounce from the ground below.
     float skyW = 0.5 + 0.5 * dot(ln, up);
-    vec3 amb = (vec3(0.11, 0.15, 0.27) * skyW + vec3(0.07, 0.06, 0.04) * (1.0 - skyW)) * (0.35 + 0.65 * day);
-    vec3 light = vec3(1.0, 0.95, 0.85) * diff * 1.2 * mix(0.32, 1.0, sh) + amb;
+    vec3 amb = (vec3(0.17, 0.21, 0.33) * skyW + vec3(0.1, 0.09, 0.07) * (1.0 - skyW)) * (0.35 + 0.65 * day);
+    vec3 light = vec3(1.0, 0.95, 0.85) * diff * 1.0 * mix(0.72, 1.0, sh) + amb;
     // High ground catches more light, so ranges stand out.
     float alt = smoothstep(1.0, 1.06, length(hitC));
     col = base * light * ao * side * mix(1.15 + 0.45 * alt, 1.0, snow);
@@ -404,7 +406,10 @@ void main() {
     // Dark seams where blocks meet.
     vec3 fw = fract(sp / uVox);
     vec3 eg = min(fw, 1.0 - fw);
-    water *= mix(0.55, 1.0, smoothstep(0.02, 0.12, min(min(eg.x, eg.y), eg.z)));
+    // Fade them out once blocks shrink toward a pixel, or they alias into rings.
+    float pxW = length(fwidth(sp / uVox));
+    float seamK = 1.0 - smoothstep(0.12, 0.35, pxW);
+    water *= mix(1.0, mix(0.55, 1.0, smoothstep(0.02, 0.12, min(min(eg.x, eg.y), eg.z))), seamK);
     float diff = max(dot(wn, uSun), 0.0);
     vec3 h = normalize(uSun - rd);
     float spec = pow(max(dot(wn, h), 0.0), 220.0) * 0.5 * (1.0 - seaIce);

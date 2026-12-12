@@ -180,7 +180,7 @@ export function mountWorld(root) {
 
     if (renderer.ready()) {
       const R = qmat(rot);
-      const sunV = norm([-0.72, 0.42, 0.55]); // low, raking light for relief
+      const sunV = norm([-0.5, 0.45, 0.74]); // high and broad, like daylight
       const sun = mulT(R, sunV);
       const aspect = canvas.width / canvas.height;
       const wide = aspect > 1.15;

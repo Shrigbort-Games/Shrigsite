@@ -43,15 +43,28 @@
     .world-bar { position: absolute; left: 0; right: 0; bottom: 28px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; letter-spacing: 0.15em; text-transform: uppercase; }
     .clock { font-variant-numeric: tabular-nums; }
     .bar-right { display: flex; gap: 10px; align-items: center; }
-    .recenter { font: inherit; color: var(--muted); background: rgba(0,0,0,.5); border: 1px solid var(--line); width: 38px; height: 38px; padding: 0; cursor: pointer; }
-    .recenter:hover { color: var(--text); border-color: var(--text); }
-    .recenter:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
-    .speeds { display: flex; border: 1px solid var(--line); }
-    .speeds button { font: inherit; letter-spacing: 0.1em; color: var(--muted); background: rgba(0,0,0,.5); border: 0; padding: 8px 12px; cursor: pointer; min-width: 44px; min-height: 36px; }
-    .speeds button + button { border-left: 1px solid var(--line); }
-    .speeds button:hover { color: var(--text); }
-    .speeds button[aria-pressed="true"] { color: #000; background: var(--text); }
-    .speeds button:focus-visible { outline: 1px solid var(--text); outline-offset: -3px; }
+    /* Timescale keys: phosphor-green terminal buttons with a hard drop
+       shadow that presses in, faint scanlines and a glowing label. */
+    .recenter, .speeds button {
+      --phos: #57f7bd;
+      font: inherit; font-size: 13px; letter-spacing: 0.08em; line-height: 1;
+      color: rgba(87, 247, 189, .72); text-shadow: 0 0 6px rgba(87, 247, 189, .55);
+      background: #000 repeating-linear-gradient(0deg, rgba(87, 247, 189, .07) 0 1px, transparent 1px 3px);
+      border: 2px solid rgba(87, 247, 189, .55); border-radius: 0;
+      box-shadow: 3px 3px 0 rgba(87, 247, 189, .22);
+      min-width: 44px; height: 38px; padding: 0 10px; cursor: pointer;
+      transition: transform .06s, box-shadow .06s, color .15s, border-color .15s;
+    }
+    .recenter { width: 38px; min-width: 38px; padding: 0; }
+    .speeds { display: flex; gap: 8px; }
+    .recenter:hover, .speeds button:hover { color: var(--phos); border-color: var(--phos); }
+    .recenter:active, .speeds button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 rgba(87, 247, 189, .22); }
+    .speeds button[aria-pressed="true"] {
+      color: #001a10; text-shadow: none; border-color: var(--phos);
+      background: var(--phos) repeating-linear-gradient(0deg, rgba(0, 0, 0, .12) 0 1px, transparent 1px 3px);
+      box-shadow: 0 0 12px rgba(87, 247, 189, .45); transform: translate(2px, 2px);
+    }
+    .recenter:focus-visible, .speeds button:focus-visible { outline: 2px dashed var(--phos); outline-offset: 3px; }
     .world-debug { position: absolute; top: 8px; right: 8px; margin: 0; font-size: 12px; color: #7f7; background: rgba(0,0,0,.6); padding: 6px 8px; }
     @media (max-width: 700px) { .hero-text { padding-top: 9vh; } .hero { height: 84svh; } }
     .mark { margin: 0; font-weight: normal; font-size: clamp(28px, 6vw, 52px); letter-spacing: 0.18em; text-transform: uppercase; line-height: 1.1; }
