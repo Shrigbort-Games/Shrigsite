@@ -132,9 +132,10 @@ function zoomBy(context, factor, xPix, yPix) {
   requestDraw();
 }
 
-/* A turn of the azimuth by `radians` (growing turns the picture clockwise),
-   around the player while the view is theirs, else the ground under a canvas
-   pixel: a two-finger twist. */
+/* A turn of the azimuth by `radians` (growing turns the picture
+   counterclockwise on screen: camera.js worldDeltaToScreen), around the
+   player while the view is theirs, else the ground under a canvas pixel: a
+   two-finger twist. */
 function spinBy(context, radians, xPix, yPix) {
   context.onManualRotate?.();
   context.onManualCamera?.();
@@ -200,7 +201,9 @@ export function attachInput(canvas, context) {
       let turn = now.angle - pinch.angle;
       if (turn > Math.PI) turn -= Math.PI * 2;
       if (turn < -Math.PI) turn += Math.PI * 2;
-      if (turn) spinBy(context, turn, now.x, now.y);
+      // the fingers turn clockwise on screen as their angle grows (y down);
+      // the picture follows them, so the azimuth turns the other way
+      if (turn) spinBy(context, -turn, now.x, now.y);
       pinch = now;
       return;
     }

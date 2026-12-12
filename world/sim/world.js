@@ -244,7 +244,9 @@ export function step(s) {
   climate(s);
   writeBack(s);
   s.step++;
-  if (s.step % REBASE === 0) { suture(s); rebase(s); }
+  // Rebase often (keeps motion exact) but weld collided continents only
+  // every ~200 steps, so ranges keep rising while they converge.
+  if (s.step % REBASE === 0) { if (s.step % (REBASE * 8) === 0) suture(s); rebase(s); }
   if (s.step >= s.nextReorg) {
     reorganise(s);
     s.nextReorg = s.step + 300 + Math.floor(s.rng() * 500);

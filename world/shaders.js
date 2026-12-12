@@ -64,8 +64,14 @@ float surfaceR(vec3 d, out vec4 A) {
   float h = A.r + (noise(d * 0.55) - 0.5) * 0.9 + (noise(d * 1.6) - 0.5) * 0.45;
   if (h <= 0.0) return 1.0 + h * 0.002 - 0.01;
   float relief = smoothstep(0.0, 0.5, h);
-  float hills = (noise(d * 0.8 + 7.0) - 0.35) * 0.022 + (noise(d * 2.4) - 0.5) * 0.007;
-  return 1.0 + LAND_BASE + h * KM + max(hills, -0.002) * relief + A.a * ICE_KM;
+  float hills = (noise(d * 0.8 + 7.0) - 0.35) * 0.018 + (noise(d * 2.4) - 0.5) * 0.006;
+  // Ridged mountain belts: strongest where the sim has raised the crust,
+  // plus old worn ranges scattered across every continent.
+  float ridge = 1.0 - abs(2.0 * noise(d * 0.9 + 3.0) - 1.0);
+  ridge = ridge * ridge * ridge * (0.7 + 0.3 * noise(d * 2.8 + 1.0));
+  float belt = smoothstep(0.35, 1.6, h) + 0.45 * smoothstep(0.55, 0.72, noise(d * 0.3 + 11.0));
+  float peaks = ridge * min(belt, 1.3) * 0.042;
+  return 1.0 + LAND_BASE + h * KM * 1.4 + max(hills, -0.002) * relief + peaks * relief + A.a * ICE_KM;
 }
 
 vec2 sphere(vec3 ro, vec3 rd, float r) {
@@ -82,7 +88,7 @@ float hash3(vec3 p) {
 }
 
 vec3 sunLight(vec3 n, vec3 up) {
-  float l = max(dot(n, uSun), 0.0) * 0.65 + max(dot(up, uSun), 0.0) * 0.55;
+  float l = max(dot(n, uSun), 0.0) * 0.35 + max(dot(up, uSun), 0.0) * 0.8;
   float day = smoothstep(-0.25, 0.25, dot(up, uSun));
   return vec3(1.0, 0.96, 0.88) * l + vec3(0.12, 0.16, 0.26) * (0.35 + 0.65 * day);
 }
@@ -102,43 +108,49 @@ float cloudDensity(vec3 d, float lat) {
   // Wet belts (equator, mid-latitude storm tracks) are cloudier.
   float belt = 0.55 + 0.35 * exp(-pow(lat / 0.2, 2.0)) + 0.25 * exp(-pow((abs(lat) - 0.95) / 0.2, 2.0))
              - 0.25 * exp(-pow((abs(lat) - 0.45) / 0.12, 2.0));
-  return smoothstep(0.57, 0.68, n * belt + 0.14);
+  return smoothstep(0.5, 0.72, n * belt + 0.14);
 }
 
-// Volumetric cloud blocks: a second, coarser voxel grid in a shell above the
-// land. Thick cloud stacks taller; bases stay flat.
-const float CLOUD_LO = 1.054, CLOUD_HI = 1.068;
+// Volumetric clouds: a soft density field marched through a shell above the
+// land, sampled on a coarse voxel grid so they stay blocky, and jittered per
+// pixel so the march steps never show as layers. Returns premultiplied
+// colour and opacity.
+const float CLOUD_LO = 1.05, CLOUD_HI = 1.088;
 vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
   vec2 tOut = sphere(ro, rd, CLOUD_HI);
   if (tOut.x < 0.0) return vec4(0.0);
   vec2 tIn = sphere(ro, rd, CLOUD_LO);
-  float tStop = min(tLimit, tIn.x > 0.0 ? tIn.x : tOut.y);
-  float cv = uVox * 2.6;
-  float t = tOut.x + 1e-4;
-  vec3 cell = floor((ro + rd * t) / cv);
-  vec3 stp = sign(rd);
-  vec3 tDelta = abs(cv / rd);
-  vec3 tMax = ((cell + max(stp, 0.0)) * cv - ro) / rd;
-  vec3 axis = vec3(0.0);
-  for (int i = 0; i < 48; i++) {
-    if (t > tStop) break;
-    vec3 c = (cell + 0.5) * cv;
-    float r = length(c);
-    if (r > CLOUD_LO && r < CLOUD_HI) {
-      vec3 q = c / r;
-      float dens = cloudDensity(q, asin(clamp(q.y, -1.0, 1.0)));
-      if (dens > 0.0 && r < CLOUD_LO + 0.004 + dens * (CLOUD_HI - CLOUD_LO - 0.004)) {
-        vec3 n = dot(axis, axis) > 0.0 ? -stp * axis : q;
-        float lit = max(dot(n, uSun), 0.0) * 0.55 + max(dot(q, uSun), 0.0) * 0.45;
-        float top = abs(dot(n, q)) > 0.7 ? 1.0 : 0.85;
-        return vec4(vec3(0.75 + 0.6 * lit) * top, t);
-      }
-    }
-    if (tMax.x < tMax.y && tMax.x < tMax.z) { t = tMax.x; tMax.x += tDelta.x; cell.x += stp.x; axis = vec3(1,0,0); }
-    else if (tMax.y < tMax.z)               { t = tMax.y; tMax.y += tDelta.y; cell.y += stp.y; axis = vec3(0,1,0); }
-    else                                    { t = tMax.z; tMax.z += tDelta.z; cell.z += stp.z; axis = vec3(0,0,1); }
+  float t0 = tOut.x, t1 = min(tLimit, tIn.x > 0.0 ? tIn.x : tOut.y);
+  if (t1 <= t0) return vec4(0.0);
+  const int STEPS = 20;
+  float dt = (t1 - t0) / float(STEPS);
+  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float cv = uVox * 2.2;
+  vec3 acc = vec3(0.0);
+  float T = 1.0;
+  for (int i = 0; i < STEPS; i++) {
+    vec3 p = ro + rd * (t0 + (float(i) + jit) * dt);
+    vec3 q = (floor(p / cv) + 0.5) * cv;
+    float r = length(q);
+    float hf = (r - CLOUD_LO) / (CLOUD_HI - CLOUD_LO);
+    if (hf < 0.0 || hf > 1.0) continue;
+    vec3 dir = q / r;
+    float cov = cloudDensity(dir, asin(clamp(dir.y, -1.0, 1.0)));
+    if (cov <= 0.0) continue;
+    // Billows: 3D noise carves the tops; thick cover reaches higher.
+    float billow = noise(q * 3.2 + vec3(0.0, uCloudT * 0.01, 0.0));
+    float top = 0.25 + 0.75 * cov * (0.6 + 0.8 * billow);
+    float dens = cov * smoothstep(0.0, 0.12, hf) * smoothstep(top, top - 0.25, hf);
+    if (dens <= 0.0) continue;
+    float sigma = dens * dt * 160.0;
+    float a = 1.0 - exp(-sigma);
+    float lit = (0.35 + 0.65 * max(dot(dir, uSun), 0.0)) * mix(0.6, 1.05, hf);
+    acc += T * a * vec3(lit);
+    T *= 1.0 - a;
+    if (T < 0.04) break;
   }
-  return vec4(0.0);
+  float alpha = (1.0 - T) * 0.82;
+  return vec4(acc * 0.82, alpha);
 }
 
 // Monochrome phosphor, in Age of Shrigbort 2's green (#5dffa6, highlights
@@ -227,7 +239,9 @@ void main() {
     float jitter = hash3(floor(hitC / uVox)) * 0.12 - 0.06;
     base *= 1.0 + jitter;
     float ao = mix(0.55, 1.0, smoothstep(3.0 * uVox, 0.0, hitDepth));
-    float side = abs(dot(hitN, up)) > 0.7 ? 1.0 : 0.82;
+    // Faces facing up the local vertical are brighter; blended smoothly so
+    // no line appears where the cube grid's 'up' axis changes.
+    float side = mix(0.8, 1.0, smoothstep(0.35, 0.95, abs(dot(hitN, up))));
     col = base * sunLight(hitN, up) * ao * side * 1.45;
     surfP = hitC;
   } else if (tSea.x > 0.0) {
@@ -241,9 +255,16 @@ void main() {
     float shallow = smoothstep(0.5, 0.0, depth);
     vec3 water = mix(vec3(0.05, 0.12, 0.3), vec3(0.15, 0.42, 0.5), shallow);
     float seaIce = smoothstep(0.13, 0.07, A.g);
-    float diff = max(dot(up, uSun), 0.0);
+    // Waves: each water block gets its own tilt and brightness, drifting with
+    // time, so the sea reads as moving voxels rather than glass.
+    vec3 wq = q * 6.0 + vec3(uTime * 0.05, 0.0, uTime * 0.035);
+    vec3 tilt = vec3(noise(wq), noise(wq + 4.1), noise(wq + 8.3)) - 0.5;
+    vec3 wn = normalize(up + tilt * 0.55);
+    float swell = noise(q * 2.2 + vec3(0.0, uTime * 0.02, 0.0));
+    water *= 0.78 + 0.4 * swell + (hash3(floor(sp / uVox)) - 0.5) * 0.12;
+    float diff = max(dot(wn, uSun), 0.0);
     vec3 h = normalize(uSun - rd);
-    float spec = pow(max(dot(up, h), 0.0), 400.0) * 0.45 * (1.0 - seaIce);
+    float spec = pow(max(dot(wn, h), 0.0), 60.0) * 0.6 * (1.0 - seaIce);
     float fres = pow(1.0 - max(dot(up, -rd), 0.0), 4.0);
     vec3 ice = vec3(0.85, 0.9, 0.95);
     col = mix(water, ice, seaIce) * (diff * 0.9 + 0.1) + spec + fres * vec3(0.25, 0.45, 0.8) * 0.5 * (0.2 + diff);
@@ -265,7 +286,7 @@ void main() {
   if (hit) tHit = length(hitC - ro);
   else if (tSea.x > 0.0) tHit = tSea.x;
   vec4 cl = uClouds > 0.5 ? traceClouds(ro, rd, tHit) : vec4(0.0);
-  if (cl.a > 0.0) col = mix(col, cl.rgb, 0.8);
+  col = col * (1.0 - cl.a) + cl.rgb;
 
   outColor = vec4(phosphor(col), 1.0);
 }`;

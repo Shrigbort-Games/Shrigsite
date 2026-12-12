@@ -42,7 +42,7 @@ export function createRenderer(canvas) {
     let hmax = 0;
     const a = frame.a;
     for (let i = 0; i < a.length; i += 4) { const h = a[i] * KM + a[i + 3] * ICE_KM; if (h > hmax) hmax = h; }
-    maxR = 1 + LAND_BASE + hmax + 0.022;
+    maxR = 1 + LAND_BASE + hmax * 1.4 + 0.06;
     const now = performance.now();
     blendDur = haveFrames ? Math.min(400, Math.max(60, now - blendStart)) : 1;
     blendStart = now;
