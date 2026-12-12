@@ -35,7 +35,7 @@ function tick() {
   // Run what we owe, but never more than ~12 ms of work per tick.
   const t0 = now;
   while (owed >= 1 && performance.now() - t0 < 12) { step(s); owed -= 1; dirty = true; }
-  if (owed > rate) owed = rate; // fell behind: drop, don't spiral
+  if (owed > Math.max(rate, 1)) owed = Math.max(rate, 1); // fell behind: drop, don't spiral
   if (dirty && now - lastPost > 1000 / MAX_POSTS_PER_SEC) post();
   setTimeout(tick, rate > 0 ? 4 : 50);
 }

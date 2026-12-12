@@ -3,7 +3,7 @@
 // optional [data-world-speed] buttons and [data-world-clock] readout.
 import { createRenderer } from "./render.js";
 
-const SPEEDS = { pause: 0, "1": 1, "4": 4, "16": 16 }; // sim steps per second (1 step = 1 Myr)
+const SPEEDS = { pause: 0, "1": 0.5, "4": 2, "16": 8 }; // sim steps per second (1 step = 1 Myr); labels are relative
 const TIERS = [
   { scale: 1.0, vox: 1 / 340, steps: 220 },
   { scale: 0.85, vox: 1 / 320, steps: 190 },
@@ -175,7 +175,7 @@ export function mountWorld(root) {
       }
     }
     // Weather runs on the same clock as the world: 4× time, 4× weather.
-    cloudT += dt * SPEEDS[speedKey] / SPEEDS["1"];
+    cloudT += dt * SPEEDS[speedKey]; // weather on the world clock
     if (speedKey !== "pause") waveT += dt; // paused means everything holds still
 
     if (renderer.ready()) {

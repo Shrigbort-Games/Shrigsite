@@ -48,7 +48,7 @@ export function createRenderer(canvas) {
     maxR = 1 + LAND_BASE + hmax * 1.4 + 0.1;
     const now = performance.now();
     // Blend over the time between frames, so even 1 step/s glides.
-    blendDur = haveFrames ? Math.min(1200, Math.max(60, now - blendStart)) : 1;
+    blendDur = haveFrames ? Math.min(2200, Math.max(60, now - blendStart)) : 1;
     blendStart = now;
     haveFrames++;
   }
