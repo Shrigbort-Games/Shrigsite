@@ -88,7 +88,7 @@ float hash3(vec3 p) {
 }
 
 vec3 sunLight(vec3 n, vec3 up) {
-  float l = max(dot(n, uSun), 0.0) * 0.35 + max(dot(up, uSun), 0.0) * 0.8;
+  float l = max(dot(up, uSun), 0.0) * 1.05;
   float day = smoothstep(-0.25, 0.25, dot(up, uSun));
   return vec3(1.0, 0.96, 0.88) * l + vec3(0.12, 0.16, 0.26) * (0.35 + 0.65 * day);
 }
@@ -108,7 +108,7 @@ float cloudDensity(vec3 d, float lat) {
   // Wet belts (equator, mid-latitude storm tracks) are cloudier.
   float belt = 0.55 + 0.35 * exp(-pow(lat / 0.2, 2.0)) + 0.25 * exp(-pow((abs(lat) - 0.95) / 0.2, 2.0))
              - 0.25 * exp(-pow((abs(lat) - 0.45) / 0.12, 2.0));
-  return smoothstep(0.5, 0.72, n * belt + 0.14);
+  return smoothstep(0.54, 0.7, n * belt + 0.14);
 }
 
 // Volumetric clouds: a soft density field marched through a shell above the
@@ -138,11 +138,12 @@ vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
     float cov = cloudDensity(dir, asin(clamp(dir.y, -1.0, 1.0)));
     if (cov <= 0.0) continue;
     // Billows: 3D noise carves the tops; thick cover reaches higher.
-    float billow = noise(q * 3.2 + vec3(0.0, uCloudT * 0.01, 0.0));
+    float billow = noise(q * 4.0 + vec3(0.0, uCloudT * 0.01, 0.0));
+    cov *= smoothstep(0.3, 0.62, noise(q * 1.5 + 2.0));
     float top = 0.25 + 0.75 * cov * (0.6 + 0.8 * billow);
     float dens = cov * smoothstep(0.0, 0.12, hf) * smoothstep(top, top - 0.25, hf);
     if (dens <= 0.0) continue;
-    float sigma = dens * dt * 160.0;
+    float sigma = dens * dt * 320.0;
     float a = 1.0 - exp(-sigma);
     float lit = (0.35 + 0.65 * max(dot(dir, uSun), 0.0)) * mix(0.6, 1.05, hf);
     acc += T * a * vec3(lit);
@@ -275,7 +276,7 @@ void main() {
     vec3 up = normalize(surfP);
     // Cloud shadow on the ground.
     float lat = asin(clamp(up.y, -1.0, 1.0));
-    col *= 1.0 - 0.35 * cloudDensity(normalize(up + uSun * 0.02), lat);
+    col *= 1.0 - 0.3 * uClouds * cloudDensity(normalize(up + uSun * 0.02), lat);
     // Haze toward the limb.
     float limb = pow(1.0 - max(dot(up, -rd), 0.0), 3.0);
     col = mix(col, vec3(0.35, 0.55, 0.95) * (0.2 + 0.8 * max(dot(up, uSun), 0.0)), limb * 0.45);
