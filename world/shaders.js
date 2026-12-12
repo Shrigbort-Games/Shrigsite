@@ -155,13 +155,15 @@ vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
 }
 
 // Monochrome phosphor, after Age of Shrigbort 2's green (#5dffa6) nudged
-// toward blue (#54f2cc), highlights
+// toward blue (#57f7bd), highlights
 // #d6ffdc, black #000801).
 vec3 phosphor(vec3 c) {
   float L = dot(c, vec3(0.30, 0.55, 0.15));
-  L = pow(clamp(L, 0.0, 1.2), 0.85);
-  vec3 g = vec3(0.0, 0.03, 0.026) + vec3(0.33, 0.95, 0.8) * smoothstep(0.0, 1.0, L * 0.85 + 0.03);
-  return mix(g, vec3(0.82, 1.0, 0.95), smoothstep(0.8, 1.1, L));
+  // Soft shoulder: bright sand and ice roll off instead of clipping white.
+  L = max(L, 0.0);
+  L = pow(1.3 * L / (1.0 + 0.45 * L), 0.85);
+  vec3 g = vec3(0.0, 0.03, 0.018) + vec3(0.34, 0.97, 0.74) * smoothstep(0.0, 1.0, L * 0.85 + 0.03);
+  return mix(g, vec3(0.83, 1.0, 0.92), smoothstep(0.9, 1.2, L));
 }
 
 void main() {
@@ -249,7 +251,7 @@ void main() {
     float side = mix(0.8, 1.0, smoothstep(0.35, 0.95, abs(dot(hitN, up))));
     // High ground catches more light, so ranges stand out.
     float alt = smoothstep(1.0, 1.06, length(hitC));
-    col = base * sunLight(hitN, up) * ao * side * mix(1.25 + 0.5 * alt, 1.0, snow);
+    col = base * sunLight(hitN, up) * ao * side * mix(1.15 + 0.45 * alt, 1.0, snow);
     surfP = hitC;
   } else if (tSea.x > 0.0) {
     vec3 sp = ro + rd * tSea.x;
