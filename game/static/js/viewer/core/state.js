@@ -44,5 +44,6 @@ export function createState() {
     // written by terrain/textures.js's biomeLuts, read by the level pass
     waterLut: null,
     seaLevelLut: null,
+    wayLut: null,
   };
 }

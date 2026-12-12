@@ -1,57 +1,62 @@
-/* Turns a window's raw elevation/biome planes into the quantized level grid
-   the terrain shader displaces from.
+/* Turns a window's raw elevation/biome planes into the height the terrain
+   surface is drawn at, one number per cell.
 
-   This is the only CPU pass the terrain pipeline still has, and it is pure:
-   typed arrays in, one typed array out, no DOM, no WebGL, no three.js. It
-   runs in a worker (levelize.worker.js) and is unit-tested in node.
+   The surface is one continuous mesh with a vertex at every cell's centre
+   (mesh.js), so heights are kept as fractions of a level, never rounded to
+   whole steps: a rounded height is a staircase, whatever draws it.
 
-   Three behaviours here were arrived at by measurement in the previous
-   renderer and are deliberately preserved -- re-deriving them would
-   re-introduce known, documented artifacts. Each is noted at its step. */
+   What the pass adds to the generated elevation, in order:
+     1. a light blur, so the elevation's byte steps do not show as terraces;
+     2. the land kept above the sea, and the sea floor shelving away from the
+        shore (the map stores no depth under the sea, only "ocean");
+     3. each material's own shape and the gullies water cuts down slopes
+        (relief.js), faded out on the shore so beaches stay smooth;
+     4. lakes laid flat and rivers set into channels.
 
-// One level per elevation unit.
-//
-// The previous renderer divided this by 4 to get far fewer, taller levels,
-// and that was the right call *there*: it merged same-level cells into
-// rectangles and drew one wall per rectangle edge, so a wall fragmented
-// wherever the row it was compared against was choppy, and how often that
-// happened scaled with the number of distinct levels. Measured on a real
-// 80x80 patch, 16 levels crossed a level boundary 296 times down a column
-// against 158 along a row -- asymmetric before rotation even entered it,
-// which is what made a hillside read as solid terraces from one side and a
-// picket fence of slivers from the other.
-//
-// None of that survives per-cell instancing. Every cell carries its own four
-// walls, each bordering exactly one neighbour, so there is no merging to
-// fragment and no edge whose segment count depends on the camera. The
-// divisor was buying nothing but lost relief, and at 4 levels the terrain
-// rendered as smooth blobs with the terracing gone.
-export const LEVEL_DIVISOR = 1;
+   Pure: typed arrays in, typed arrays out, no DOM, no WebGL, no three.js. It
+   runs in a worker (levelize.worker.js) and is unit-tested in node. */
+import { MATERIAL, WATER, materialShape, rangeHeight, ranges, erodibility, terrace } from "./relief.js";
+import { erosionDelta } from "./erode.js";
+
+// The level count is still the map's iso_height (raised for tall worlds by
+// levelsFor): heightPerLevel divides the drawn relief by it, so it sets how
+// many units one level is, not how finely the surface is cut.
 export const MIN_LEVELS = 4;
 
-// A same-level pocket at most this many cells across, fully enclosed by other
-// levels, is dissolved into whichever level borders it most. The greedy
-// quantizer cannot avoid producing these, and each one renders as a small
-// platform floating off the slope it belongs to. A 1x1-only fix left 69 of
-// them on a real window; flood-filling components catches them at any shape.
-export const ISLAND_MAX_SPAN = 3;
-
 export function levelCount(isoHeight) {
-  return Math.max(MIN_LEVELS, Math.round(isoHeight / LEVEL_DIVISOR));
+  return Math.max(MIN_LEVELS, Math.round(isoHeight));
 }
 
-/* Separable 3x3 box blur with in-bounds averaging. Separable is exact here,
-   not an approximation: the window is always a full rectangle intersected
-   with the bounds, so averaging per axis gives the same result as the 2D
-   average while costing O(2n) instead of O(9n).
+// Drawn world units. The lowest land stands this far above the sea.
+export const LAND_FLOOR = 0.3;
+// The sea floor: this deep right at the shore, falling this much per unit
+// out from it, and never deeper than SHELF_MAX (the open sea, which the sea
+// plane draws on its own).
+export const SHELF_DROP = 0.5;
+export const SHELF_SLOPE = 0.22;
+export const SHELF_MAX = 6;
+// World units: the generated elevation is smoothed over about this radius.
+export const BASE_BLUR = 18;
+// World units: the longest gully the shader draws (terrain.glsl.js
+// gullies). Gullies are shading, not geometry: the ground's shape is the
+// generated elevation and the ranges, and what stands on it stands there.
+export const GULLY_WAVE = 128;
+// Material shapes fade in over this much height above the lowest land, so
+// a beach is a smooth run down into the water.
+export const SHORE_FADE = 2.5;
+// A river runs this far below the lowest bank beside it; a lake lies this
+// far below its outlet.
+export const RIVER_CUT = 0.15;
+// World units: the ranges and material shapes ease out over this distance
+// toward a river, so its banks slope down to it.
+export const RIVER_VALLEY = 40;
+export const LAKE_CUT = 0.25;
 
-   The blur is what keeps quantization boundaries following the real terrain
-   shape. Without it, raw per-cell elevation is noisy enough that quantizing
-   straight to integer levels produces dense one-cell-wide level flips -- a
-   "corduroy" of thin stripes, worst at fine steps where the cell spacing is
-   close to the raw sample spacing. */
-export function boxBlur3(source, width, height) {
-  const horizontal = new Float32Array(width * height);
+/* Separable 3x3 box blur with in-bounds averaging. `out` and `scratch`,
+   when given, are reused rather than allocated: on a large map each plane
+   is tens of megabytes, and the pass must not hold a dozen at once. */
+export function boxBlur3(source, width, height, out = null, scratch = null) {
+  const horizontal = scratch ?? new Float32Array(width * height);
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
@@ -62,7 +67,7 @@ export function boxBlur3(source, width, height) {
       horizontal[row + x] = sum / (high - low + 1);
     }
   }
-  const blurred = new Float32Array(width * height);
+  const blurred = out ?? new Float32Array(width * height);
   for (let y = 0; y < height; y++) {
     const low = Math.max(0, y - 1);
     const high = Math.min(height - 1, y + 1);
@@ -75,148 +80,357 @@ export function boxBlur3(source, width, height) {
   return blurred;
 }
 
-/* Elevation to integer levels.
-
-   Only sea-level water (ocean) is pinned to level 0. Rivers and lakes sit at
-   the altitude of the land they run through. Pinning all water to 0 cut a
-   slot canyon to sea level along the whole length of every river: measured
-   on a real map, rivers run at a median level of 9 out of 16, and 92% of
-   river-bank cells threw a wall three levels or taller purely because of it.
-   Those walls are what showed up as combs and picket fences along valleys.
-
-   Everything that is NOT sea-level water sits at level 1 or higher. Level 0
-   is the ocean's, and the ocean is drawn a hair above its level (uWaterBias
-   in terrain.scene.js) with the sea plane past the map's edge at the same
-   height. Low coastal land that rounded to level 0 therefore had its top
-   just under that plane: seen from above the plane covered it, so a flat
-   inland was a lake with no shore foam; tilted, the plane's polygon offset
-   pushed it behind the land and the lake vanished, with a band of stripes
-   in between where the two fought. Measured on a real map, 7.6% of land
-   cells rounded to 0 -- every low shore and every inland hollow. Land is
-   above the sea by definition, and one level is the least that can be. */
-export function quantize(blurred, biome, isSeaLevel, levels) {
-  const out = new Uint8Array(blurred.length);
-  for (let i = 0; i < blurred.length; i++) {
-    out[i] = isSeaLevel[biome[i]] ? 0 : Math.max(1, Math.round((blurred[i] / 255) * levels));
+/* Box blur of any radius, by running sums along each axis; three passes
+   come close to a Gaussian. `out` may be `source`. */
+export function boxBlur(source, width, height, radius, out, scratch) {
+  const row = scratch;
+  for (let y = 0; y < height; y++) {
+    const base = y * width;
+    let sum = 0;
+    let count = 0;
+    for (let x = 0; x < Math.min(width, radius); x++) { sum += source[base + x]; count++; }
+    for (let x = 0; x < width; x++) {
+      const add = x + radius;
+      const drop = x - radius - 1;
+      if (add < width) { sum += source[base + add]; count++; }
+      if (drop >= 0) { sum -= source[base + drop]; count--; }
+      row[base + x] = sum / count;
+    }
+  }
+  // Down the columns a whole row at a time, so memory is read in order.
+  const sums = new Float64Array(width);
+  let count = 0;
+  for (let y = 0; y < Math.min(height, radius); y++) {
+    for (let x = 0; x < width; x++) sums[x] += row[y * width + x];
+    count++;
+  }
+  for (let y = 0; y < height; y++) {
+    const add = y + radius;
+    const drop = y - radius - 1;
+    if (add < height) {
+      for (let x = 0; x < width; x++) sums[x] += row[add * width + x];
+      count++;
+    }
+    if (drop >= 0) {
+      for (let x = 0; x < width; x++) sums[x] -= row[drop * width + x];
+      count--;
+    }
+    const base = y * width;
+    for (let x = 0; x < width; x++) out[base + x] = sums[x] / count;
   }
   return out;
 }
 
-function forEachNeighbor(index, width, height, visit) {
-  const x = index % width;
-  const y = (index / width) | 0;
-  if (x > 0) visit(index - 1);
-  if (x < width - 1) visit(index + 1);
-  if (y > 0) visit(index - width);
-  if (y < height - 1) visit(index + width);
+/* Catmull-Rom weights for a point `t` (0..1) of the way between the
+   second and third of four samples. */
+function cubic(t, w) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  w[0] = 0.5 * (-t3 + 2 * t2 - t);
+  w[1] = 0.5 * (3 * t3 - 5 * t2 + 2);
+  w[2] = 0.5 * (-3 * t3 + 4 * t2 + t);
+  w[3] = 0.5 * (t3 - t2);
 }
 
-/* One connected same-level component, flood-filled from `seed`. Water is
-   never crossed and never dissolved: a sea-level pond is *supposed* to look
-   like a level-0 island against higher land. Members are appended to
-   `members`; the return value describes the component's extent. */
-export function floodComponent(level, isWater, width, height, seed, labels, members) {
-  const value = level[seed];
-  const stack = [seed];
-  labels[seed] = seed;
-  members.length = 0;
-  members.push(seed);
-  let minX = seed % width, maxX = minX, minY = (seed / width) | 0, maxY = minY;
-
-  while (stack.length) {
-    const index = stack.pop();
-    forEachNeighbor(index, width, height, (neighbor) => {
-      if (labels[neighbor] !== -1 || isWater[neighbor] || level[neighbor] !== value) return;
-      labels[neighbor] = seed;
-      members.push(neighbor);
-      const x = neighbor % width;
-      const y = (neighbor / width) | 0;
-      if (x < minX) minX = x; else if (x > maxX) maxX = x;
-      if (y < minY) minY = y; else if (y > maxY) maxY = y;
-      stack.push(neighbor);
-    });
+/* `sample(x, y, i)` on every `factor`-th cell, filled in between along a
+   smooth curve (Catmull-Rom), into `out`, for the cells where `need(i)`;
+   0 elsewhere. A straight fill would put a crease every `factor` cells, and
+   the shader's lighting shows creases. */
+export function coarseField(width, height, factor, sample, out, need = () => true) {
+  if (factor <= 1) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        out[i] = need(i) ? sample(x, y, i) : 0;
+      }
+    }
+    return out;
   }
-  return {
-    span: Math.max(maxX - minX + 1, maxY - minY + 1),
-    touchesBorder: minX === 0 || minY === 0 || maxX === width - 1 || maxY === height - 1,
+  const cw = Math.ceil((width - 1) / factor) + 1;
+  const ch = Math.ceil((height - 1) / factor) + 1;
+  // Which coarse samples any needed cell reads: its block's 4 x 4
+  // neighbourhood.
+  const blocks = new Uint8Array(cw * ch);
+  for (let y = 0; y < height; y++) {
+    const row = Math.floor(y / factor) * cw;
+    for (let x = 0; x < width; x++) {
+      if (need(y * width + x)) blocks[row + Math.floor(x / factor)] = 1;
+    }
+  }
+  const wanted = new Uint8Array(cw * ch);
+  for (let cy = 0; cy < ch; cy++) {
+    for (let cx = 0; cx < cw; cx++) {
+      if (!blocks[cy * cw + cx]) continue;
+      for (let j = Math.max(0, cy - 1); j <= Math.min(ch - 1, cy + 2); j++) {
+        for (let k = Math.max(0, cx - 1); k <= Math.min(cw - 1, cx + 2); k++) wanted[j * cw + k] = 1;
+      }
+    }
+  }
+  const coarse = new Float32Array(cw * ch);
+  for (let cy = 0; cy < ch; cy++) {
+    const y = Math.min(height - 1, cy * factor);
+    for (let cx = 0; cx < cw; cx++) {
+      if (!wanted[cy * cw + cx]) continue;
+      const x = Math.min(width - 1, cx * factor);
+      coarse[cy * cw + cx] = sample(x, y, y * width + x);
+    }
+  }
+  const wx = new Float32Array(4);
+  const wy = new Float32Array(4);
+  const at = (cx, cy) => coarse[Math.min(ch - 1, Math.max(0, cy)) * cw + Math.min(cw - 1, Math.max(0, cx))];
+  for (let y = 0; y < height; y++) {
+    const cy = Math.floor(y / factor);
+    cubic((y - cy * factor) / factor, wy);
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (!need(i)) { out[i] = 0; continue; }
+      const cx = Math.floor(x / factor);
+      cubic((x - cx * factor) / factor, wx);
+      let sum = 0;
+      for (let j = 0; j < 4; j++) {
+        const row = wy[j];
+        sum += row * (at(cx - 1, cy + j - 1) * wx[0] + at(cx, cy + j - 1) * wx[1]
+          + at(cx + 1, cy + j - 1) * wx[2] + at(cx + 2, cy + j - 1) * wx[3]);
+      }
+      out[i] = sum;
+    }
+  }
+  return out;
+}
+
+/* Distance in cells from every cell flagged in `seed` (0 on them), by a
+   two-pass chamfer; capped at `cap`. */
+export function distanceFrom(seed, width, height, cap, out = null) {
+  const dist = out ?? new Float32Array(width * height);
+  for (let i = 0; i < dist.length; i++) dist[i] = seed[i] ? 0 : cap;
+  const relax = (at, from, cost) => {
+    const d = dist[from] + cost;
+    if (d < dist[at]) dist[at] = d;
   };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = y * width + x;
+      if (x > 0) relax(at, at - 1, 1);
+      if (y > 0) {
+        relax(at, at - width, 1);
+        if (x > 0) relax(at, at - width - 1, Math.SQRT2);
+        if (x < width - 1) relax(at, at - width + 1, Math.SQRT2);
+      }
+    }
+  }
+  for (let y = height - 1; y >= 0; y--) {
+    for (let x = width - 1; x >= 0; x--) {
+      const at = y * width + x;
+      if (x < width - 1) relax(at, at + 1, 1);
+      if (y < height - 1) {
+        relax(at, at + width, 1);
+        if (x < width - 1) relax(at, at + width + 1, Math.SQRT2);
+        if (x > 0) relax(at, at + width - 1, Math.SQRT2);
+      }
+    }
+  }
+  return dist;
 }
 
-/* Whichever level borders the component most. Bordering water is excluded
-   from the vote for the same reason the fill never crosses it: a land patch
-   next to the shore should not get pulled down to sea level. */
-export function perimeterVote(level, isWater, width, height, members) {
-  const value = level[members[0]];
-  const tally = new Map();
-  for (const index of members) {
-    forEachNeighbor(index, width, height, (neighbor) => {
-      const other = level[neighbor];
-      if (isWater[neighbor] || other === value) return;
-      tally.set(other, (tally.get(other) || 0) + 1);
-    });
+/* The per-biome table, from the older pair of tables when no relief table
+   was given (every land biome soil). */
+function kindsFrom(reliefLut, waterLut, seaLevelLut) {
+  if (reliefLut) return reliefLut;
+  const lut = new Uint8Array(256);
+  for (let code = 0; code < 256; code++) {
+    if (seaLevelLut?.[code]) lut[code] = WATER.sea;
+    else if (waterLut?.[code]) lut[code] = WATER.river;
+    else lut[code] = MATERIAL.soil;
   }
-  let best = value;
-  let bestCount = 0;
-  for (const [candidate, count] of tally) {
-    if (count > bestCount) { best = candidate; bestCount = count; }
-  }
-  return best;
+  return lut;
 }
 
-/* Whether a component stands proud of everything around it or sits sunk
-   below it: every bordering land cell on one side of its level. Only such a
-   pocket is a platform floating off the slope (or a pit punched into it).
-   A component with higher ground on one side and lower on the other is just
-   a step of the slope: on a tall world sliced into 120 levels, nearly every
-   cell of a steep slope is a component of its own, and dissolving them all
-   cascaded whole patches onto one level and left walls eight levels tall --
-   the blocky pillars on the spires world. */
-export function standsApart(level, isWater, width, height, members) {
-  const value = level[members[0]];
-  let higher = false;
-  let lower = false;
-  for (const index of members) {
-    forEachNeighbor(index, width, height, (neighbor) => {
-      if (isWater[neighbor] || level[neighbor] === value) return;
-      if (level[neighbor] > value) higher = true;
-      else lower = true;
-    });
-  }
-  return !(higher && lower);
-}
+const isWaterKind = (kind) => kind >= WATER.sea;
 
-export function dissolvePockets(level, isWater, width, height, maxSpan = ISLAND_MAX_SPAN) {
-  const labels = new Int32Array(width * height).fill(-1);
+/* Lakes: each connected patch of lake cells laid flat a little under the
+   lowest land on its rim, where it would spill out. */
+function flattenLakes(height, kind, width, size, floor) {
+  const seen = new Uint8Array(size);
   const members = [];
-  for (let seed = 0; seed < level.length; seed++) {
-    if (labels[seed] !== -1 || isWater[seed]) continue;
-    const { span, touchesBorder } = floodComponent(
-      level, isWater, width, height, seed, labels, members);
-    if (touchesBorder || span > maxSpan) continue;
-    if (!standsApart(level, isWater, width, height, members)) continue;
-    const replacement = perimeterVote(level, isWater, width, height, members);
-    for (const index of members) level[index] = replacement;
+  for (let seed = 0; seed < size; seed++) {
+    if (seen[seed] || kind[seed] !== WATER.lake) continue;
+    members.length = 0;
+    const stack = [seed];
+    seen[seed] = 1;
+    let rim = Infinity;
+    while (stack.length) {
+      const at = stack.pop();
+      members.push(at);
+      const x = at % width;
+      const neighbours = [x > 0 ? at - 1 : -1, x < width - 1 ? at + 1 : -1, at - width, at + width];
+      for (const next of neighbours) {
+        if (next < 0 || next >= size) continue;
+        if (kind[next] === WATER.lake) {
+          if (!seen[next]) { seen[next] = 1; stack.push(next); }
+        } else if (!isWaterKind(kind[next])) {
+          rim = Math.min(rim, height[next]);
+        }
+      }
+    }
+    const surface = Number.isFinite(rim) ? Math.max(floor, rim - LAKE_CUT) : floor;
+    for (const at of members) height[at] = surface;
   }
-  return level;
 }
 
-/* The whole pass. `waterLut`/`seaLevelLut` are 256-entry byte tables indexed
-   by biome code, so no string comparison happens per cell. */
-export function levelize({ elevation, biome, width, height, waterLut, seaLevelLut, isoHeight }) {
+/* The whole pass. `waterLut`/`seaLevelLut`/`reliefLut` are 256-entry byte
+   tables indexed by biome code (textures.js biomeLuts, relief.js reliefLut).
+   `levelHeight` is the drawn height of one level (heightPerLevel), and
+   originX/originY/step place the window in the world, so the materials'
+   shapes are drawn in world units and do not move with the window. */
+export function levelize({
+  elevation, biome, width, height, waterLut, seaLevelLut, reliefLut, isoHeight,
+  originX = 0, originY = 0, step = 1, levelHeight = 1,
+}) {
   const levels = levelCount(isoHeight);
-  const blurred = boxBlur3(elevation, width, height);
-  const level = quantize(blurred, biome, seaLevelLut, levels);
-  const isWater = new Uint8Array(level.length);
-  for (let i = 0; i < isWater.length; i++) isWater[i] = waterLut[biome[i]];
-  dissolvePockets(level, isWater, width, height);
+  const size = width * height;
+  const kind = new Uint8Array(size);
+  const lut = kindsFrom(reliefLut, waterLut, seaLevelLut);
+  for (let i = 0; i < size; i++) kind[i] = lut[biome[i]];
 
-  // The smoothed (unquantized) elevation goes to the GPU as well, purely so
-  // top faces can be shaded by the real surface slope. Taking that gradient
-  // from the quantized levels instead would give every terrace a flat top
-  // and put all the shading in a ring at its edge -- and shading tops is
-  // exactly what has to carry the relief when the risers are turned away
-  // from the camera, which is half of every rotation.
-  const smooth = new Uint8Array(blurred.length);
-  for (let i = 0; i < smooth.length; i++) smooth[i] = Math.round(blurred[i]);
-  return { level, smooth, levels };
+  const scratch = new Float32Array(size);
+  // The generated elevation is kept only for its large shape: where the land
+  // rises into highlands and falls to the coast. Finer than BASE_BLUR it is
+  // the generator's own noise (stripes, swirls), which no real ground has;
+  // the ranges and gullies below draw that scale instead.
+  const blurred = new Float32Array(elevation);
+  const radius = Math.max(1, Math.round(BASE_BLUR / step));
+  for (let pass = 0; pass < 2; pass++) boxBlur(blurred, width, height, radius, blurred, scratch);
+  const toDrawn = (levels * levelHeight) / 255;
+  const world = new Float32Array(size);
+  const wx = (x) => originX + (x + 0.5) * step;
+  const wy = (y) => originY + (y + 0.5) * step;
+  const land = (i) => !isWaterKind(kind[i]);
+  // The ranges and the materials' shapes are worked out on every
+  // `factor`-th cell and filled in between: their finest waves are about 30
+  // units long, so a sample every eighth of that loses nothing.
+  const factor = Math.max(1, Math.min(4, Math.floor(4 / step)));
+  const rangeFactor = Math.max(1, Math.min(8, Math.floor(8 / step)));
+
+  // How tall the ranges stand, and the material's own fine shape -- both
+  // blurred, so where one material meets the next the relief changes over a
+  // few cells instead of stepping along the cell line between them.
+  const range = new Float32Array(size);
+  const rangeTable = new Float32Array(256 * 8);
+  for (let m = 0; m < 8; m++) {
+    for (let e = 0; e < 256; e++) rangeTable[m * 256 + e] = rangeHeight(m, e / 255);
+  }
+  for (let i = 0; i < size; i++) {
+    world[i] = blurred[i] * toDrawn;
+    if (land(i)) range[i] = rangeTable[kind[i] * 256 + Math.min(255, blurred[i] | 0)];
+  }
+  boxBlur(range, width, height, Math.max(1, Math.round(10 / step)), range, scratch);
+  const shape = coarseField(width, height, factor,
+    (x, y, i) => (land(i) ? materialShape(kind[i], wx(x), wy(y)) : 0), new Float32Array(size), land);
+  boxBlur(shape, width, height, Math.max(1, Math.round(4 / step)), shape, scratch);
+
+  // Ground lying flatter than its elevation says (marsh, snowfield), and
+  // badland strata.
+  // Each as a weight blurred over a few cells, so it eases in across the
+  // material's edge instead of switching on at a cell line.
+  const wide = new Float32Array(world);
+  boxBlur(wide, width, height, Math.max(1, Math.round(8 / step)), wide, scratch);
+  const flat = new Float32Array(size);
+  const strata = new Float32Array(size);
+  for (let i = 0; i < size; i++) {
+    const material = kind[i];
+    flat[i] = material === MATERIAL.wetland ? 0.85 : material === MATERIAL.snow ? 0.5 : 0;
+    strata[i] = material === MATERIAL.badlands ? 1 : 0;
+  }
+  const ease = Math.max(1, Math.round(6 / step));
+  boxBlur(flat, width, height, ease, flat, scratch);
+  boxBlur(strata, width, height, ease, strata, scratch);
+  for (let i = 0; i < size; i++) {
+    if (flat[i] > 0) world[i] += (wide[i] - world[i]) * flat[i];
+    if (strata[i] > 0) world[i] += (terrace(world[i]) - world[i]) * strata[i];
+  }
+
+  // The ranges, faded out on the shore so beaches stay smooth, and toward
+  // every river, so a river runs on the floor of a valley; without it the
+  // ranges stood up on both banks and the river lay in a slot a cell wide.
+  const fadeOf = (h) => Math.min(1, Math.max(0, (h - LAND_FLOOR) / SHORE_FADE));
+  const isRiver = new Uint8Array(size);
+  for (let i = 0; i < size; i++) isRiver[i] = kind[i] === WATER.river ? 1 : 0;
+  const valleyCells = RIVER_VALLEY / step;
+  const fromRiver = distanceFrom(isRiver, width, height, Math.ceil(valleyCells) + 1, flat);
+  const valley = (i) => {
+    const t = Math.min(1, fromRiver[i] / valleyCells);
+    return t * t * (3 - 2 * t);
+  };
+  coarseField(width, height, rangeFactor, (x, y) => ranges(wx(x), wy(y)), scratch, land);
+  for (let i = 0; i < size; i++) {
+    if (land(i)) world[i] += range[i] * scratch[i] * fadeOf(world[i]) * valley(i);
+  }
+
+  for (let i = 0; i < size; i++) {
+    if (land(i)) world[i] = Math.max(LAND_FLOOR, world[i] + shape[i] * fadeOf(world[i]) * valley(i));
+  }
+
+  // Valleys where the water runs off it all (erode.js), worked out coarse
+  // and filled in smoothly between. Rivers and lakes are cut with the land
+  // round them: a river cell with no bank beside it (the middle of a wide
+  // river) takes its own height, and left uncut it stood above the valley
+  // it runs in as a spike.
+  const inland = (i) => kind[i] !== WATER.sea;
+  const eroded = erosionDelta(world, kind, width, height, step);
+  coarseField(width, height, eroded.factor, (x, y) => eroded.delta[
+    Math.min(eroded.ch - 1, Math.ceil(y / eroded.factor)) * eroded.cw
+    + Math.min(eroded.cw - 1, Math.ceil(x / eroded.factor))], scratch, inland);
+  for (let i = 0; i < size; i++) {
+    if (inland(i)) world[i] = Math.max(LAND_FLOOR, world[i] + scratch[i]);
+  }
+
+  // How deeply the shader cuts gullies into each cell (terrain.glsl.js
+  // gullies): soft ground and high ranges most. Blurred, so the cut fades
+  // across a material's edge instead of stopping at it.
+  const rough = new Float32Array(size);
+  for (let i = 0; i < size; i++) {
+    if (land(i)) rough[i] = erodibility(kind[i]) * (3.5 + range[i] * 0.15) * fadeOf(world[i]);
+  }
+  boxBlur(rough, width, height, Math.max(1, Math.round(12 / step)), rough, scratch);
+  boxBlur(rough, width, height, Math.max(1, Math.round(12 / step)), rough, scratch);
+
+  // The sea floor shelving away from the shore.
+  const notSea = new Uint8Array(size);
+  for (let i = 0; i < size; i++) notSea[i] = kind[i] === WATER.sea ? 0 : 1;
+  const cap = Math.ceil(SHELF_MAX / (SHELF_SLOPE * step)) + 1;
+  const shore = distanceFrom(notSea, width, height, cap, scratch);
+  for (let i = 0; i < size; i++) {
+    if (kind[i] !== WATER.sea) continue;
+    world[i] = -Math.min(SHELF_MAX, SHELF_DROP + (shore[i] - 1) * step * SHELF_SLOPE);
+  }
+
+  // Rivers in a channel under their lowest bank; lakes flat at their outlet.
+  const waterFloor = LAND_FLOOR * 0.5;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (kind[i] !== WATER.river) continue;
+      let bank = Infinity;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const n = ny * width + nx;
+          if (!isWaterKind(kind[n])) bank = Math.min(bank, world[n]);
+        }
+      }
+      const own = Math.max(LAND_FLOOR, world[i]);
+      world[i] = Math.max(waterFloor, (Number.isFinite(bank) ? Math.min(bank, own) : own) - RIVER_CUT);
+    }
+  }
+  flattenLakes(world, kind, width, size, waterFloor);
+
+  // In levels, in place: heightPerLevel turns them back into drawn units.
+  const level = world;
+  for (let i = 0; i < size; i++) level[i] /= levelHeight;
+  // The blurred elevation as bytes, kept for the POI pads (pads.js).
+  const smooth = new Uint8Array(size);
+  for (let i = 0; i < size; i++) smooth[i] = Math.round(blurred[i]);
+  return { level, smooth, rough, levels, deep: SHELF_MAX / levelHeight };
 }

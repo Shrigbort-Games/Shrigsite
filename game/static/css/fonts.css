@@ -26,7 +26,11 @@
      Mono line, delete this comment. */
   /* src: url("../font/FSEX302.ttf") format("truetype"); */
   /* src: url("../font/VT323-Regular.ttf") format("truetype"); */
-  src: url("../font/ShareTechMono-Regular.ttf") format("truetype");
+  /* src: url("../font/ShareTechMono-Regular.ttf") format("truetype"); */
+  /* Share Tech Mono with its lowercase raised from 500 to 560 units against
+     700 for capitals, so small letters stop reading a size down
+     (tools/font_xheight.py made it from the Regular file). */
+  src: url("../font/ShareTechMono-TallX.ttf") format("truetype");
   font-weight: normal;
   font-style: normal;
   font-display: block;

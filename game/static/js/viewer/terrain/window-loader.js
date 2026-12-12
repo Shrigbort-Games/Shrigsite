@@ -10,7 +10,8 @@
    needs no rebasing of any kind -- this module only fetches, decodes and
    hands over. */
 import { levelizeAsync } from "./levelize-client.js";
-import { levelsFor } from "../core/vertical-scale.js";
+import { levelsFor, heightPerLevel } from "../core/vertical-scale.js";
+import { levelCount } from "./levelize.js";
 
 async function fetchWindow(centerX, centerY, step, cells) {
   const response = await fetch(
@@ -56,10 +57,16 @@ export function createWindowLoader({ state, onError }) {
         const { meta, elevation, biome, region } = await fetchWindow(worldWidth / 2, worldHeight / 2, step, cells);
         const decoded = await levelizeAsync({
           elevation, biome, region, width: meta.width, height: meta.height,
-          waterLut: state.waterLut, seaLevelLut: state.seaLevelLut, isoHeight,
+          waterLut: state.waterLut, seaLevelLut: state.seaLevelLut, reliefLut: state.reliefLut, isoHeight,
+          originX: meta.origin_x, originY: meta.origin_y, step: meta.step,
+          // The drawn height of one level, so the materials' shapes are
+          // sized in world units like everything else on the map.
+          levelHeight: heightPerLevel({ levels: levelCount(isoHeight), peakHeight }),
         });
         assign({
           level: decoded.level, smooth: decoded.smooth, biome: decoded.biome,
+          // How deep the shader cuts gullies, per cell (levelize.js).
+          rough: decoded.rough,
           // Kept on the window rather than consumed here: the border overlay
           // (terrain/border-lines.js) is the only thing that reads it, and
           // it is built after the terrain is standing.
@@ -67,7 +74,12 @@ export function createWindowLoader({ state, onError }) {
           // Which biome codes are water: the coarse copies (lod.js) need it
           // to tell coast from land.
           waterLut: state.waterLut,
+          // Which are roads, kept through the coarse copies (lod.js).
+          wayLut: state.wayLut,
           levels: decoded.levels, isoHeight,
+          // How deep the open sea floor lies, in levels: the mesh's rim
+          // drops to it past the map's edge (terrain.glsl.js).
+          deep: decoded.deep,
           width: meta.width, height: meta.height,
           originX: meta.origin_x, originY: meta.origin_y, step: meta.step,
           // The map's own extent, carried alongside the window's: the shader

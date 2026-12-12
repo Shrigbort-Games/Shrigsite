@@ -183,12 +183,13 @@ export function createUi({ onSelectView, onRotate, onClearState, onRestSpan, onS
       if (text) elements.clock.textContent = text;
     },
     /* The sky out of doors where the player stands (game/weather.py): one
-       word beside the clock, what it does on hover; hidden indoors. */
+       word beside the clock (a rule between them, dungeon.css), what it does
+       on hover; hidden indoors. */
     setWeather(weather) {
       if (!elements.weather) return;
       elements.weather.hidden = !weather;
       if (!weather) return;
-      elements.weather.textContent = `· ${weather.label}`;
+      elements.weather.textContent = weather.label;
       elements.weather.title = weather.means || "";
     },
     /* The pause/play/fast-forward row, built from the speeds the loaded

@@ -16,8 +16,11 @@
    ground: a hill hides the weather behind it. A drop has a size in world
    units and falls down the world's z with a fixed wind slant, so zooming
    makes it bigger or smaller and tilting or turning the camera changes how
-   the fall looks. Zoomed out it only gets smaller, never fades, and as many
-   fall per stretch of ground at every zoom (user, 2026-12-01).
+   the fall looks. As many fall per stretch of ground at every zoom (user,
+   2026-12-01), until the view is DROPS_FULL_SPAN world units across; wider,
+   fewer and fewer, and none from DROPS_GONE_SPAN: zoomed far out the drops
+   were a speckle over the whole map (user, 2026-12-06). Fog and the sky's
+   shadows still show there.
 
    A large place's roofs count as ground (markers.js `roofs`): fog lies over
    a city and drops fall onto its roofs, not inside its houses.
@@ -51,7 +54,7 @@ import * as THREE from "../vendor/three/three.module.min.js";
 import { REST_PITCH, groundRadius } from "./core/camera.js";
 import { heightPerLevel } from "./core/vertical-scale.js";
 import { fallKey, fallsIn, levelsFor, maskFor, roofAround, skyMasks, smoothed } from "./weather-mask.js";
-import { CLOUD, CLOUD_DRIFT, flashAt, skyFragment } from "./weather-sky.js";
+import { CLOUD, CLOUD_DRIFT, flashAt, nearness, skyFragment } from "./weather-sky.js";
 
 // Drops on screen at intensity 1 zoomed in, the most in one tile, and the
 // most tiles drawn.
@@ -71,27 +74,54 @@ const NEAR_ZOOM = 1.5;
 // wind, fixed to the world so the slant turns with the camera.
 const WIND = [0.22, 0.08];
 const ALONG_WIND = WIND.map((part) => part / Math.hypot(...WIND));
-// A flake's size, world units.
-const SNOW_SIZE = 0.4;
+// A flake's size, world units: about one voxel of a person's figure (a
+// figure is 0.8 of a unit tall, 16 voxels), so close up in a city a flake
+// is a speck beside the people, not half their height (user, 2026-12-01).
+const SNOW_SIZE = 0.06;
 /* Each kind of drop (a weather row's `particles`): how fast it falls and
    how fast the wind carries it (world units a second), how high above the
    ground it is (`sky`), its streak from head to tail (none for a flake),
    its share of ON_SCREEN, how far a flake sways, whether drops come and go
-   (`blink`: a gust's streaks flicker in and out), and how opaque it is.
-   A gust blows along the ground and never falls. */
+   (`blink`: a gust's streaks flicker in and out), the radius of the curl
+   its head rolls up into as a share of its length (`curl`: a gust is a
+   cartoon wind, a swoosh ending in a spiral, drawn as a moving stroke that
+   runs along the line and rolls up into the curl, user 2026-12-07; none for
+   a straight streak), and how opaque it is. A gust blows along the ground
+   and never falls. */
 const DROP_KINDS = {
   rain: {
     fall: 60, carry: WIND.map((part) => part * 60), sky: SKY, tail: [-WIND[0] * 4, -WIND[1] * 4, 4],
-    share: 1, sway: 0, blink: 0, alpha: 0.75,
+    share: 1, sway: 0, blink: 0, curl: 0, alpha: 0.75,
   },
   snow: {
-    fall: 4, carry: WIND.map((part) => part * 4), sky: SKY, tail: null, share: 0.8, sway: 0.8, blink: 0, alpha: 0.9,
+    fall: 4, carry: WIND.map((part) => part * 4), sky: SKY, tail: null, share: 0.8, sway: 0.8, blink: 0, curl: 0,
+    alpha: 0.9,
   },
   gust: {
-    fall: 0, carry: ALONG_WIND.map((part) => part * 45), sky: 6, tail: [-ALONG_WIND[0] * 7, -ALONG_WIND[1] * 7, 0],
-    share: 0.35, sway: 0, blink: 1, alpha: 0.6,
+    fall: 0, carry: ALONG_WIND.map((part) => part * 4), sky: 6, tail: [-ALONG_WIND[0] * 7, -ALONG_WIND[1] * 7, 0],
+    share: 0.1, sway: 0, blink: 0, curl: 0.2, alpha: 0.6,
   },
 };
+// A curling streak's stroke: how much of the whole swoosh it shows at once,
+// and how long after it has rolled into the curl before the next starts, as
+// shares of the swoosh; and the seconds from one stroke's start to the next.
+const CURL_STROKE = 0.65;
+const CURL_GAP = 0.5;
+const CURL_SECONDS = 6;
+// A curling streak is drawn in CURL_PIECES straight pieces, the first
+// CURL_SHARE of them the curl, which turns CURL_TURN radians and tightens to
+// CURL_INNER of its radius; a tile holds at most MOST_CURLED of them.
+const CURL_PIECES = 24;
+const CURL_SHARE = 0.65;
+const CURL_TURN = 1.7 * Math.PI;
+const CURL_INNER = 0.35;
+const MOST_CURLED = 8000;
+// The least a curling streak is long on screen, CSS pixels.
+const CURL_PIXELS = 60;
+// World units across the view: all the drops up to the first, thinning out
+// to none at the second.
+const DROPS_FULL_SPAN = 300;
+const DROPS_GONE_SPAN = 600;
 // The streak length, CSS pixels, at which ON_SCREEN streaks are drawn.
 const STREAK_PIXELS = 20;
 // The box reaches this far past the view's own ground, so a drop is never
@@ -136,12 +166,20 @@ float amountAt(vec2 world) {
 `;
 
 // A drop from its seed: `aSeed` its start as fractions of a tile (x, y,
-// height) and a sway phase; `aDraw` its own draw against the mask and which
-// end of a streak this is (0 the head, 1 the tail). Both ends of a streak
-// share the head's place and draw, so a streak is kept or dropped whole.
+// height) and a sway phase; `aDraw` its own draw against the mask and how
+// far along a streak this point is (0 the head, 1 the tail). Every point of
+// a streak shares the head's place and draw, so a streak is kept or dropped
+// whole. With `uCurl` above 0 the streak is a cartoon gust: a line along the
+// wind whose leading end rolls up into a spiral, to one side or the other by
+// the drop's seed.
 const DROP_VERTEX = /* glsl */`
 precision highp float;
 #define LIFT ${LIFT}
+#define CURL_SHARE ${CURL_SHARE}
+#define CURL_TURN ${CURL_TURN}
+#define CURL_INNER ${CURL_INNER}
+#define CURL_STROKE ${CURL_STROKE}
+#define CURL_GAP ${CURL_GAP}
 uniform mat4 projectionMatrix;
 uniform mat4 modelViewMatrix;
 uniform float uSize;
@@ -151,6 +189,9 @@ uniform float uSky;
 uniform vec2 uSway;       // the sway's phase now, and how far it reaches
 uniform float uBlink;     // 1 where drops come and go with the sway's phase
 uniform vec3 uTail;       // from a streak's head to its tail
+uniform float uCurl;      // the curl's radius, as a share of the streak's length; 0 straight
+uniform float uLife;      // how far through its cycle a curl's stroke is now, 0 to 1, before its own offset
+uniform vec3 uSide;      // square to the wind and to the line of sight, as long as the streak
 uniform sampler2D uLevels;
 uniform vec4 uLevelBox;
 uniform float uPerLevel;
@@ -170,6 +211,41 @@ void main() {
   float ground = textureLod(uLevels, (head - uLevelBox.xy) / uLevelBox.zw, 0.0).r * uPerLevel;
   float z = max(ground, 0.0) + LIFT + mod(aSeed.z * uSky - uFall.z, uSky);
   vec3 at = vec3(head, z) + aDraw.y * uTail;
+  if (uCurl > 0.0) {
+    // Along the wind and square to it, each as long as the streak.
+    vec2 ahead = -uTail.xy;
+    // The curl stands facing the camera, not flat on the ground, so a low
+    // tilt never sees it edge on as a dash (user, 2026-12-07).
+    vec3 side = uSide * (aSeed.w < 3.14159 ? 1.0 : -1.0);
+    // The stroke now: the stretch of the swoosh it shows, from 0 (the back
+    // end of the line) to 1 (the curl's inner end). It runs in along the
+    // line, rolls up into the curl and shrinks into its middle, and after
+    // a gap starts again, each gust at its own point in its cycle.
+    float life = fract(uLife + aSeed.z);
+    float front = life * (1.0 + CURL_STROKE + CURL_GAP);
+    float from = clamp(front - CURL_STROKE, 0.0, 1.0);
+    front = clamp(front, 0.0, 1.0);
+    if (front - from < 0.01) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      return;
+    }
+    float t = 1.0 - mix(front, from, aDraw.y);
+    // Where this point lies, in shares of the streak: ahead and to the side.
+    vec2 shape;
+    if (t < CURL_SHARE) {
+      // The curl, from its tight inner end (t 0) out to where the line
+      // meets it, leaving forward along the wind.
+      float turn = (1.0 - t / CURL_SHARE) * CURL_TURN;
+      float radius = uCurl * mix(1.0, CURL_INNER, turn / CURL_TURN);
+      shape = vec2(radius * sin(turn), uCurl - radius * cos(turn));
+    } else {
+      // The line back from the curl, sagging a little the other way.
+      float back = (t - CURL_SHARE) / (1.0 - CURL_SHARE);
+      shape = vec2(-back * (1.0 - uCurl), -0.3 * uCurl * sin(3.14159 * back));
+    }
+    at = vec3(head + ahead * shape.x, z) + side * shape.y;
+  }
   gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
   gl_PointSize = uSize;
 }
@@ -271,7 +347,14 @@ function dropPixels(kind, view) {
   if (!kind.tail) return SNOW_SIZE * view.pixelsPerWorldUnit;
   const pitch = Number.isFinite(view.pitch) ? view.pitch : Math.PI / 4;
   const [x, y, z] = kind.tail;
-  return Math.max(z * Math.cos(pitch), Math.hypot(x, y)) * view.pixelsPerWorldUnit;
+  return Math.max(z * Math.cos(pitch), Math.hypot(x, y)) * view.pixelsPerWorldUnit * curlStretch(kind, view);
+}
+
+/* How much longer than its own a curling streak is drawn, so zoomed out its
+   curl stays CURL_PIXELS long on screen rather than shrinking to a blob. */
+function curlStretch(kind, view) {
+  if (!(kind.curl > 0)) return 1;
+  return Math.max(1, CURL_PIXELS / (Math.hypot(...kind.tail) * view.pixelsPerWorldUnit));
 }
 
 /* Fewer streaks the longer each looks, so zoomed in the rain stays rain
@@ -334,29 +417,34 @@ function gridIndex(squares) {
   return index;
 }
 
-// Every drop's seed, made once and shared by every fall: for a flake (one
-// point a drop) and for a streak (two). Uniform, so the first `count` of
-// them are as even as all.
-let seedBuffers = null;
+// Every drop's seed, made once and shared by every fall of its shape, by
+// how many straight pieces a drop is drawn in: none for a flake (one point a
+// drop), one for a straight streak (two), CURL_PIECES for a curling one
+// (two points a piece). Uniform, so the first `count` of them are as even as
+// all.
+const seedBuffers = new Map();
 
-function seedsFor(streaks) {
-  if (!seedBuffers) {
-    const points = { aSeed: new Float32Array(MOST_IN_TILE * 4), aDraw: new Float32Array(MOST_IN_TILE * 2) };
-    const lines = { aSeed: new Float32Array(MOST_IN_TILE * 8), aDraw: new Float32Array(MOST_IN_TILE * 4) };
-    for (let index = 0; index < MOST_IN_TILE; index += 1) {
+function seedsFor(pieces) {
+  if (!seedBuffers.has(pieces)) {
+    const most = pieces > 1 ? MOST_CURLED : MOST_IN_TILE;
+    const ends = pieces ? pieces * 2 : 1;
+    const seeds = new Float32Array(most * ends * 4);
+    const draws = new Float32Array(most * ends * 2);
+    for (let index = 0; index < most; index += 1) {
       const seed = [Math.random(), Math.random(), Math.random(), Math.random() * Math.PI * 2];
       const draw = Math.random();
-      points.aSeed.set(seed, index * 4);
-      points.aDraw.set([draw, 0], index * 2);
-      lines.aSeed.set([...seed, ...seed], index * 8);
-      lines.aDraw.set([draw, 0, draw, 1], index * 4);
+      for (let end = 0; end < ends; end += 1) {
+        // A piece's two ends, as far along the streak as each lies.
+        const along = pieces ? (Math.floor(end / 2) + (end % 2)) / pieces : 0;
+        seeds.set(seed, (index * ends + end) * 4);
+        draws.set([draw, along], (index * ends + end) * 2);
+      }
     }
-    const attributes = (arrays) => ({
-      aSeed: new THREE.BufferAttribute(arrays.aSeed, 4), aDraw: new THREE.BufferAttribute(arrays.aDraw, 2),
+    seedBuffers.set(pieces, {
+      aSeed: new THREE.BufferAttribute(seeds, 4), aDraw: new THREE.BufferAttribute(draws, 2), most, ends,
     });
-    seedBuffers = { points: attributes(points), lines: attributes(lines) };
   }
-  return streaks ? seedBuffers.lines : seedBuffers.points;
+  return seedBuffers.get(pieces);
 }
 
 /* The window's ground levels as a texture, for drops to stand above. */
@@ -411,7 +499,7 @@ function maskTexture(win, regions, here, key) {
 function createDrops(name, levels) {
   const kind = DROP_KINDS[name] || DROP_KINDS.rain;
   const streaks = Boolean(kind.tail);
-  const seeds = seedsFor(streaks);
+  const seeds = seedsFor(!streaks ? 0 : kind.curl > 0 ? CURL_PIECES : 1);
   // One copy of the drops a tile.
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.setAttribute("aSeed", seeds.aSeed);
@@ -424,14 +512,14 @@ function createDrops(name, levels) {
   const dropMaterial = material(DROP_VERTEX, DROP_FRAGMENT, {
     uSize: { value: 1 }, uTileSize: { value: 1 }, uFall: { value: new THREE.Vector3() }, uSky: { value: SKY },
     uSway: { value: new THREE.Vector2() }, uTail: { value: new THREE.Vector3(...(kind.tail || [0, 0, 0])) },
-    uBlink: { value: kind.blink }, uLevels: { value: levels.texture }, uLevelBox: { value: new THREE.Vector4(...levels.box) },
+    uBlink: { value: kind.blink }, uCurl: { value: kind.curl }, uLife: { value: 0 }, uSide: { value: new THREE.Vector3() }, uLevels: { value: levels.texture }, uLevelBox: { value: new THREE.Vector4(...levels.box) },
     uPerLevel: { value: levels.perLevel },
   });
   // On the ground as drawn: hills in front hide the drops behind them.
   dropMaterial.depthTest = true;
   dropMaterial.uniforms.uSky.value = kind.sky;
   const mesh = streaks ? new THREE.LineSegments(geometry, dropMaterial) : new THREE.Points(geometry, dropMaterial);
-  return { mesh, kind, tiles };
+  return { mesh, kind, tiles, seeds };
 }
 
 /* A mesh laid on the ground, its heights set as the view moves: the fog
@@ -526,11 +614,32 @@ function layTiles(drops, { view, reach, groundZ }, tile) {
   return count;
 }
 
+/* A curling streak's uniforms this frame: its length, its stroke's point in
+   the cycle, and the way its curl rolls: square to the wind and to the line
+   of sight (camera.js applyTo: the camera stands off along the azimuth,
+   raised by the pitch). */
+function placeCurls(uniforms, kind, view, seconds) {
+  const stretch = curlStretch(kind, view);
+  uniforms.uTail.value.set(...kind.tail).multiplyScalar(stretch);
+  uniforms.uLife.value = wrap(seconds / CURL_SECONDS, 1);
+  const pitch = Number.isFinite(view.pitch) ? view.pitch : Math.PI / 4;
+  const toward = new THREE.Vector3(Math.cos(view.azimuth) * Math.cos(pitch),
+    Math.sin(view.azimuth) * Math.cos(pitch), Math.sin(pitch));
+  const ahead = new THREE.Vector3(-kind.tail[0], -kind.tail[1], 0);
+  const side = new THREE.Vector3().crossVectors(toward, ahead);
+  // Wind straight at the camera: roll it upright instead.
+  if (side.lengthSq() < 1e-6) side.set(0, 0, 1);
+  uniforms.uSide.value.copy(side.normalize().multiplyScalar(ahead.length() * stretch));
+}
+
 /* Where the drops are this frame: which tiles, and how far they have fallen. */
 function placeDrops(drops, frame) {
   const { view, drawSize, seconds, pixelScale } = frame;
   const { kind } = drops;
   const { uniforms } = drops.mesh.material;
+  const shown = dropsShown(drawSize.width / view.pixelsPerWorldUnit);
+  drops.mesh.visible = shown > 0;
+  if (!drops.mesh.visible) return;
   const tile = tileFor(view, drawSize);
   drops.mesh.geometry.instanceCount = layTiles(drops, frame, tile);
   uniforms.uTileSize.value = tile;
@@ -539,11 +648,20 @@ function placeDrops(drops, frame) {
     wrap(seconds * kind.fall, kind.sky));
   uniforms.uSway.value.set(wrap(seconds * 1.5, Math.PI * 2), kind.sway);
   uniforms.uAlpha.value = kind.alpha;
+  if (kind.curl > 0) placeCurls(uniforms, kind, view, seconds);
   uniforms.uSize.value = flakePixels(view, pixelScale);
   // The map's height scale can be changed while it is open.
   if (frame.win?.level) uniforms.uPerLevel.value = heightPerLevel(frame.win);
-  const count = countFor(frame, tile, kind);
-  drops.mesh.geometry.setDrawRange(0, kind.tail ? count * 2 : count);
+  const count = Math.min(drops.seeds.most, Math.round(countFor(frame, tile, kind) * shown));
+  drops.mesh.geometry.setDrawRange(0, count * drops.seeds.ends);
+}
+
+/* The share of the drops drawn with the view `span` world units across:
+   1 up to DROPS_FULL_SPAN, 0 from DROPS_GONE_SPAN, eased between. */
+export function dropsShown(span) {
+  if (!(span > 0)) return 1;
+  const t = Math.min(1, Math.max(0, (span - DROPS_FULL_SPAN) / (DROPS_GONE_SPAN - DROPS_FULL_SPAN)));
+  return 1 - t * t * (3 - 2 * t);
 }
 
 /* One way of drawing weather, over every region that has it. */
@@ -596,6 +714,17 @@ const SHADE_BLEND = {
   blendDstAlpha: THREE.OneFactor,
 };
 
+/* Each pixel is shaded once: the first of the sky's shade fragments that
+   lands on it marks the stencil, and any later one there is dropped. The
+   sheet can cross itself on screen (behind a hill, over a roof), and a
+   multiply laid twice darkened the overlap. */
+const ONCE_A_PIXEL = {
+  stencilWrite: true,
+  stencilRef: 1,
+  stencilFunc: THREE.NotEqualStencilFunc,
+  stencilZPass: THREE.ReplaceStencilOp,
+};
+
 /* The lightning over the sky's `shade` mesh: the same ground and uniforms,
    lit after the shade is laid (weather-sky.js "flash"). */
 function flashOver(shade) {
@@ -626,14 +755,26 @@ function createSky(win, regions, here) {
   tint.needsUpdate = true;
   const sheet = createGroundSheet(skyFragment(MASK_GLSL), {
     uCloud: { value: CLOUD }, uFlashMask: { value: flash }, uFlash: { value: 0 }, uTint: { value: tint },
+    uNear: { value: 0 },
   });
   const { uniforms } = sheet.mesh.material;
   uniforms.uMask.value = shade;
   uniforms.uMaskBox.value.set(ground.originX, ground.originY, ...masks.shade.span);
-  Object.assign(sheet.mesh.material, SHADE_BLEND);
+  Object.assign(sheet.mesh.material, SHADE_BLEND, ONCE_A_PIXEL);
   sheet.mesh.frustumCulled = false;
   // Under the drops and the fog: the shadow falls on the ground.
   sheet.mesh.renderOrder = -1;
+  // The sheet lies on the ground and the roofs at its corners only, so a
+  // roof's edge or a wall standing above its slope failed the depth test and
+  // kept its own colour, which edges depending on the camera's turn (user,
+  // 2026-12-01: red rain left roof edges uncoloured). A second pass with no
+  // depth test colours what the first left, from the sheet in front of it.
+  const above = new THREE.Mesh(sheet.mesh.geometry, sheet.mesh.material.clone());
+  above.material.uniforms = uniforms;
+  above.material.depthTest = false;
+  above.frustumCulled = false;
+  above.renderOrder = -0.9;
+  sheet.mesh.add(above);
   const rate = Math.max(...skies.map((each) => each?.lightning || 0));
   if (rate > 0) sheet.mesh.add(flashOver(sheet.mesh));
   return {
@@ -642,6 +783,8 @@ function createSky(win, regions, here) {
       layGround(sheet, frame);
       uniforms.uDrift.value.set(ALONG_WIND[0] * CLOUD_DRIFT * frame.seconds, ALONG_WIND[1] * CLOUD_DRIFT * frame.seconds);
       uniforms.uFlash.value = flashAt(frame.seconds, rate);
+      // Up close, no sky shade at all.
+      uniforms.uNear.value = nearness(frame.drawSize.width / frame.view.pixelsPerWorldUnit);
     },
     dispose() {
       sheet.mesh.geometry.dispose();

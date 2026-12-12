@@ -4,9 +4,9 @@
    which rooms are open to the sky.
 
    Trim is plain and square, to break up a long flat wall: a plinth along
-   the foot of each story, a cornice along its top, and a row of small
-   square panels at mid height. A crenellated roof adds merlons along the
-   top of the outside walls.
+   the foot of each story and a cornice along its top. Windows are the
+   floor plan's own (windowPanes). A crenellated roof adds merlons along
+   the top of the outside walls.
 
    A roof is the room's outline drawn up to a ridge -- a point for a
    pyramid, cone or dome, a line along the room's long side for a gable or
@@ -133,6 +133,22 @@ function block(a, b, z, height, thickness, material) {
   return mesh;
 }
 
+/* A story's windows, as a group standing on z = 0: a dark pane at mid
+   height at each of `windows` ({point, angle} in world units; the floor
+   plan's, mapgen/local/windows.py), standing proud of a wall `wall` thick. */
+export function windowPanes(windows, { story, wall, color }) {
+  const group = new THREE.Group();
+  const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+  const width = story * 0.22, tall = story * 0.32;
+  for (const { point, angle } of windows) {
+    const dx = Math.cos(angle) * width / 2, dy = Math.sin(angle) * width / 2;
+    const piece = block([point[0] - dx, point[1] - dy], [point[0] + dx, point[1] + dy],
+      story / 2 - tall / 2, tall, wall + story * 0.04, material);
+    if (piece) group.add(piece);
+  }
+  return group;
+}
+
 /* Trim for one story's outside walls, as a group standing on z = 0.
    `walls` are [a, b, merlons] runs of outside wall in world units
    (doorways already left out), `merlons` set for square teeth along the
@@ -143,8 +159,6 @@ export function wallTrim(walls, { story, wall, color }) {
   const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
   const band = story * 0.07;
   const proud = wall + story * 0.05;
-  const panel = story * 0.18;
-  const spacing = panel * 3;
   const tooth = story * 0.14;
   // How far along the next piece of wall its first tooth falls, carried
   // from one piece to the next.
@@ -156,15 +170,7 @@ export function wallTrim(walls, { story, wall, color }) {
       const piece = block(a, b, z, band, proud, material);
       if (piece) group.add(piece);
     }
-    // Square panels at mid height, evenly spaced, none at the very ends.
-    const count = Math.floor((length - panel) / spacing);
     const at = (t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    for (let i = 0; i < count; i += 1) {
-      const mid = (length - (count - 1) * spacing) / 2 + i * spacing;
-      const piece = block(at((mid - panel / 2) / length), at((mid + panel / 2) / length),
-        story / 2 - panel / 2, panel, wall + story * 0.03, material);
-      if (piece) group.add(piece);
-    }
     if (!merlons) continue;
     // Teeth on top of the wall, a gap the width of a tooth between each,
     // spaced along the whole run rather than per piece: a round tower's

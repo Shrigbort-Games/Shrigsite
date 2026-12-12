@@ -19,7 +19,7 @@ const LEAD = 1.15;
 // name touching one reads as written on it.
 const WALL = 7;
 
-// The gap, in pixels, between a room's figures and its "+N".
+// The gap, in pixels, between a room's name (or its figures) and its "+N".
 const CROWD_GAP = 10;
 
 const widths = new Map();
@@ -174,7 +174,7 @@ export function createRoomLabels(container) {
     if (!rooms || !rooms.length) { hide(); return; }
     const key = [camera.targetX, camera.targetY, camera.azimuth, camera.pitch,
       camera.pixelsPerWorldUnit, size.width, size.height,
-      ...rooms.map((room) => `${room.uid}:${room.name}:${room.current}:${room.crowd ? `${room.crowd.box}:${room.crowd.more}` : ""}`)].join("|");
+      ...rooms.map((room) => `${room.uid}:${room.name}:${room.current}:${room.crowd ? `${room.crowd.boxes.join(";")}:${room.crowd.more}` : ""}`)].join("|");
     container.hidden = false;
     if (key === shownKey) return;
     shownKey = key;
@@ -186,21 +186,25 @@ export function createRoomLabels(container) {
     };
     const obstacles = [];
     const placed = new Set();
-    // A room's figures first: no name is written over them. Their box on
-    // the ground, raised by how tall they stand on screen.
+    // A room's figures first: no name is written over them. Each one's box
+    // on the ground, raised by how tall it stands on screen; and the box
+    // round them all, for a "+N" when the room's name is not written.
     const crowdBoxes = new Map();
     for (const room of rooms) {
-      if (!room.crowd) continue;
-      const [x0, y0, x1, y1] = room.crowd.box;
-      const corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(toScreen);
+      if (!room.crowd?.boxes.length) continue;
       const tall = room.crowd.height * camera.pixelsPerWorldUnit * Math.cos(camera.pitch ?? 0);
-      const box = {
-        x0: Math.min(...corners.map((c) => c[0])), x1: Math.max(...corners.map((c) => c[0])),
-        y0: Math.min(...corners.map((c) => c[1])) - tall, y1: Math.max(...corners.map((c) => c[1])),
-      };
-      crowdBoxes.set(room.uid, box);
-      obstacles.push(box);
+      const all = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (const [x0, y0, x1, y1] of room.crowd.boxes) {
+        const corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(toScreen);
+        const box = [Math.min(...corners.map((c) => c[0])), Math.min(...corners.map((c) => c[1])) - tall,
+          Math.max(...corners.map((c) => c[0])), Math.max(...corners.map((c) => c[1]))];
+        obstacles.push(box);
+        all.x0 = Math.min(all.x0, box[0]); all.y0 = Math.min(all.y0, box[1]);
+        all.x1 = Math.max(all.x1, box[2]); all.y1 = Math.max(all.y1, box[3]);
+      }
+      crowdBoxes.set(room.uid, all);
     }
+    const nameBoxes = new Map();
     // The room the player is in is named first, so it is never the one
     // squeezed out by a neighbour's name.
     const ordered = [...rooms].sort((a, b) => Number(b.current) - Number(a.current));
@@ -210,6 +214,7 @@ export function createRoomLabels(container) {
       const spot = placeLabel(loops, toScreen(room.label), room.name, obstacles);
       if (!spot) continue;
       obstacles.push(spot.box);
+      nameBoxes.set(room.uid, spot.box);
       placed.add(room.uid);
       const tag = tagFor(room.uid);
       tag.hidden = false;
@@ -220,15 +225,20 @@ export function createRoomLabels(container) {
       tag.style.lineHeight = `${spot.size * LEAD}px`;
       tag.style.transform = `translate(${spot.x}px, ${spot.y}px) translate(-50%, -50%)`;
     }
-    // "+N" for the people past the figures, beside them with a clear gap.
+    // "+N" for the people past the figures: just right of the room's name,
+    // else right of its figures, with a clear gap.
     const counted = new Set();
     for (const room of rooms) {
-      const box = crowdBoxes.get(room.uid);
-      if (!box || !(room.crowd.more > 0)) continue;
+      if (!(room.crowd?.more > 0)) continue;
+      const name = nameBoxes.get(room.uid);
+      const figures = crowdBoxes.get(room.uid);
+      const [right, middle] = name ? [name[2], (name[1] + name[3]) / 2]
+        : figures ? [figures.x1, (figures.y0 + figures.y1) / 2] : [null, null];
+      if (right === null) continue;
       const tag = countFor(room.uid);
       tag.hidden = false;
       tag.textContent = `+${room.crowd.more}`;
-      tag.style.transform = `translate(${box.x1 + CROWD_GAP}px, ${(box.y0 + box.y1) / 2}px) translate(0, -50%)`;
+      tag.style.transform = `translate(${right + CROWD_GAP}px, ${middle}px) translate(0, -50%)`;
       counted.add(room.uid);
     }
     for (const [uid, tag] of counts) {

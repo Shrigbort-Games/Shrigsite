@@ -8,7 +8,9 @@ import {
   REST_PITCH, MIN_PITCH, MAX_PITCH, MIN_PIXELS_PER_UNIT, MAX_PIXELS_PER_UNIT,
 } from "./core/camera.js";
 import { attachInput, movementDirection, heldKeys } from "./core/input.js";
-import { createMarkers, groundName, regionName, surfaceHeight, POI_WORLD_SPAN } from "./markers/markers.js";
+import { createMarkers, groundName, regionName, surfaceHeight, windowHeight, POI_WORLD_SPAN } from "./markers/markers.js";
+import { MODEL_UNIT_PER_CELL } from "./city-look.js";
+import { providePlaces } from "../chat/names.js";
 import { requestDraw, setFrameCallback } from "./core/frame.js";
 import { createTerrainScene } from "./terrain/terrain.scene.js";
 import { createWindowLoader } from "./terrain/window-loader.js";
@@ -16,6 +18,7 @@ import { createBorderLines } from "./terrain/border-lines.js";
 import { regionBoundarySegments } from "./terrain/borders.js";
 import { digPads, restorePads } from "./terrain/pads.js";
 import { createPaletteTexture, biomeLuts } from "./terrain/textures.js";
+import { reliefLut } from "./terrain/relief.js";
 import { setForceSync } from "./terrain/levelize-client.js";
 import { setVerticalScale, getVerticalScale, heightPerLevel } from "./core/vertical-scale.js";
 import { tealFilter, TEAL_STRENGTH } from "./terrain/terrain.glsl.js";
@@ -119,17 +122,17 @@ let markers = null;
 let session = null;
 let ui = null;
 /* The teal filter's switch in the settings menu: washes the world map toward
-   teal (grade() in terrain.glsl.js) or leaves its own colours. On unless
-   switched off; the setting is this browser's, like the CRT switch. */
+   teal (grade() in terrain.glsl.js) or leaves its own colours. Off unless
+   switched on; the setting is this browser's, like the CRT switch. */
 const TEAL_KEY = "aos2.teal";
 function attachTealToggle() {
   const button = document.getElementById("teal-toggle");
-  let on = true;
-  try { on = localStorage.getItem(TEAL_KEY) !== "0"; } catch { /* default: on */ }
+  let on = false;
+  try { on = localStorage.getItem(TEAL_KEY) === "1"; } catch { /* default: off */ }
   const apply = () => {
     tealFilter.value = on ? TEAL_STRENGTH : 0;
     if (button) {
-      button.textContent = on ? "Teal on" : "Teal off";
+      button.textContent = on ? "On" : "Off";
       button.setAttribute("aria-pressed", String(on));
     }
     requestDraw();
@@ -361,7 +364,7 @@ function easeHeight(current, target, elapsed) {
    mid-step still settles onto the player rather than freezing a few pixels
    off centre. */
 function stepFollow(timestamp) {
-  if (view !== "world" || !state.followPlayer) {
+  if (view !== "world" || !state.followPlayer || cityMode() || state.playerShown) {
     lastFollowTime = 0;
     return;
   }
@@ -407,7 +410,7 @@ function chaseHeading(elapsed) {
 /* Re-run the centring once the marker's drawn height is actually known,
    unless the view has been aimed somewhere of its own in the meantime. */
 function recentreOnPlayer() {
-  if (view !== "world" || !state.cameraOnPlayer) return;
+  if (view !== "world" || !state.cameraOnPlayer || cityMode() || state.playerShown) return;
   markers.update();
   centerOnPlayer();
 }
@@ -489,6 +492,13 @@ function updateIconScale() {
 }
 
 function updateZoomFloor() {
+  // In a city the floor is the city's (holdCityZoom): a resize or a world
+  // load must not put the world map's back, or the view zooms out of the city.
+  if (state.cityZoomHeld) {
+    worldCamera.minPixelsPerWorldUnit = CITY_ZOOM.min;
+    worldCamera.pixelsPerWorldUnit = Math.max(worldCamera.pixelsPerWorldUnit, CITY_ZOOM.min);
+    return;
+  }
   const span = Math.max(state.worldWidth, state.worldHeight);
   if (!span) return;
   const floor = (canvas.getBoundingClientRect().width || 1) / (span * MAX_FRAMED_SPANS);
@@ -622,9 +632,9 @@ function blockedByPlace(x0, y0, x1, y1) {
   for (const poi of allPois) {
     // A large place is solid over the very cells its model stands on, so
     // the player can walk up to a gate in a notch of its outline.
-    const into = poi.shape ? markers?.onFootprint(poi.uid, x1, y1) : null;
+    const into = poi.shape ? markers?.footprintDepth(poi.uid, x1, y1) : null;
     if (into !== null && into !== undefined) {
-      if (into && !markers.onFootprint(poi.uid, x0, y0)) return true;
+      if (blockedByFootprint(poi.uid, x0, y0, x1, y1)) return true;
       continue;
     }
     // Until its model is loaded, solid over the model's rectangle (its `shape`,
@@ -639,6 +649,33 @@ function blockedByPlace(x0, y0, x1, y1) {
     if (before >= 1 || after < before) return true;
   }
   return false;
+}
+
+// Half the player's width on the map, in cells. Tested at the figure's
+// middle alone, the figure walked half into a city's buildings before it
+// stopped (user, 2026-12-02); the city's own walker is as wide (city.scene.js
+// BODY).
+const BODY_HALF = 0.35;
+
+/* Whether a step from (x0, y0) to (x1, y1) takes the player's body onto a
+   large place's cells (its model loaded). From open ground, no part of the
+   body may touch them. A figure whose middle is already on them (a walk the
+   server planned ends on a gate's cell) may only step outward: within its
+   cell, or to a cell nearer the edge -- never along the wall or deeper. */
+function blockedByFootprint(uid, x0, y0, x1, y1) {
+  const depth = (x, y) => markers.footprintDepth(uid, x, y);
+  const before = depth(x0, y0);
+  const after = depth(x1, y1);
+  if (before > 0) {
+    if (after === 0) return false;
+    const sameCell = Math.floor(x0) === Math.floor(x1) && Math.floor(y0) === Math.floor(y1);
+    return !sameCell && after >= before;
+  }
+  // Middle off it: how many of the body's corners stand on it may not grow
+  // (none, for a figure that was clear of it).
+  const touching = (x, y) => [[-1, -1], [1, -1], [-1, 1], [1, 1]]
+    .filter(([sx, sy]) => depth(x + sx * BODY_HALF, y + sy * BODY_HALF) > 0).length;
+  return after > 0 || touching(x1, y1) > touching(x0, y0);
 }
 
 /* The multiplier the player's speed step stands for. Reads through the
@@ -748,10 +785,222 @@ function stepMovement(timestamp) {
   store.reportPosition(state.player.x, state.player.y);
 }
 
+/* City mode (docs/plans/plan-city-on-world-map.md): on a grid city's
+   streets the world view draws the city in detail where it stands -- the
+   world's terrain, light, hour and weather round it -- in place of the
+   separate local view. The city scene (local/city.scene.js) does the walking,
+   doors, pin and people as before; it is stood on the map here
+   (placeCity), its low-fidelity model on the map hidden, the player's own
+   figure hidden (the pin stands for them), the camera on the walker and the
+   zoom held to the city (CITY_ZOOM). */
+// `close`: where arriving and C put the view, closer than a wheel used to
+// reach; `max` lets the wheel go twice that (user, 2026-12-02).
+// `min`: about the whole city in view and no further out (user, 2026-12-02:
+// "there should just be a lower ceiling"; at 1.25 the city was a speck).
+const CITY_ZOOM = { start: 12, close: 80, min: 3, max: 160 };
+// The city scene's own units in a cell (local/city.scene.js CELL): its
+// figures size themselves by pixels per one of those.
+const CELL_WORLD = 30;
+// How far past a walked city's edge, in cells, a drag can take the camera's
+// aim. None: the box round a city's columns already reaches past its walls
+// at the corners, and 10 more cells left only a sliver of the city in view.
+const CITY_DRAG_MARGIN = 0;
+let cityOrigin = null;
+
+/* The rectangle a drag is held inside while a city is walked -- the city
+   and CITY_DRAG_MARGIN round it -- or null when no city is placed. */
+function cityBounds() {
+  const extent = rooms.cityScene?.extent;
+  if (!cityMode() || !cityOrigin || !extent) return null;
+  // The box holds the ground point the view is on, not the camera's aim,
+  // which sits off it by the ground's height (centerOn): held by the aim,
+  // a city on raised ground clamped the view sideways on a zoom (user,
+  // 2026-12-02: "randomly starts to move the camera to the left or right").
+  const shift = { ...worldCamera, targetX: 0, targetY: 0 };
+  centerOn(shift, 0, 0, walkerAim()?.[2] ?? 0);
+  return {
+    x: cityOrigin.x + extent.x - CITY_DRAG_MARGIN + shift.targetX,
+    y: cityOrigin.y + extent.y - CITY_DRAG_MARGIN + shift.targetY,
+    width: extent.width + 2 * CITY_DRAG_MARGIN, height: extent.height + 2 * CITY_DRAG_MARGIN,
+  };
+}
+
+/* The walker's spot on the map, {x, y, z} with z on the paving, or null. */
+function walkerOnMap() {
+  const spot = rooms.cityWalk?.spot;
+  if (!spot || !cityOrigin) return null;
+  const x = cityOrigin.x + spot[0], y = cityOrigin.y + spot[1];
+  // `tall`: drawn the height of the people on the city's streets, not the
+  // world map's figure, which stands taller than the houses there.
+  return { x, y, z: (windowHeight(state.window, x, y) ?? 0) + 0.8 * MODEL_UNIT_PER_CELL,
+           tall: rooms.cityWalk?.personHeight?.() ?? null };
+}
+
+/* The point the camera aims at for the walker: their spot on the map, at
+   the ground's height there. Null when no city is placed. */
+function walkerAim() {
+  const spot = rooms.cityWalk?.spot;
+  if (!spot || !cityOrigin) return null;
+  const x = cityOrigin.x + spot[0], y = cityOrigin.y + spot[1];
+  return [x, y, windowHeight(state.window, x, y) ?? 0];
+}
+
+/* Where the player's own dead lie on the map, [{x, y, z}], for the skull
+   hung over each (poi-hud.js): on a city's streets where the city drew them,
+   else the world map's people (game/people_map.py `mine`). */
+function bodyMarks(inCity) {
+  if (inCity) return rooms.cityScene?.bodyMarks?.() ?? [];
+  const map = store.getState()?.people_map;
+  if (map?.kind !== "world") return [];
+  return (map.people || []).filter((person) => person.mine && person.x != null)
+    .map(({ x, y }) => ({ x, y, z: windowHeight(state.window, x, y) ?? 0 }));
+}
+
+/* Puts the world camera on the walker, allowing for the ground's height
+   there as the camera does for the player (centerOn). The view is the
+   player's again: a zoom or a turn pivots on the walker (cameraPivot)
+   until a pan takes it off them. */
+let cityCentred = false;
+function centreOnWalker() {
+  const aim = walkerAim();
+  if (!aim) return;
+  centerOn(worldCamera, ...aim);
+  state.cameraOnPlayer = true;
+  cityCentred = true;
+}
+
+/* The city's resting view: close (CITY_ZOOM.close), at the resting pitch,
+   looking straight along the street the walker stands on so the buildings
+   either side never stand between the camera and them (user, 2026-12-02:
+   on the diagonal "I can't see my guy at all"). Of the street's two ways,
+   `intoCity` looks toward the city's middle (arriving at a gate), otherwise
+   the way nearest the current turn (C). */
+function restCityCamera(intoCity) {
+  const aim = walkerAim();
+  if (!aim) return;
+  const was = worldCamera.azimuth;
+  restWorldCamera();
+  worldCamera.pixelsPerWorldUnit = CITY_ZOOM.close;
+  const axis = rooms.cityWalk?.streetAxis?.();
+  if (axis) {
+    const ways = axis === "x" ? [0, Math.PI] : [Math.PI / 2, -Math.PI / 2];
+    const extent = rooms.cityScene?.extent;
+    const score = (a) => {
+      if (intoCity && extent) {
+        const dx = cityOrigin.x + extent.x + extent.width / 2 - aim[0];
+        const dy = cityOrigin.y + extent.y + extent.height / 2 - aim[1];
+        // Up the screen is -(cos a, sin a) on the ground (camera.js
+        // worldDeltaToScreen measures y downward).
+        return -(Math.cos(a) * dx + Math.sin(a) * dy);
+      }
+      return Math.cos(a - was);
+    };
+    worldCamera.azimuth = score(ways[0]) >= score(ways[1]) ? ways[0] : ways[1];
+  }
+  centreOnWalker();
+}
+
+/* The world camera's zoom held to the city while in it (CITY_ZOOM), as
+   bounds the zoom itself keeps (camera.js zoomAbout), so scrolling past one
+   stops there instead of sliding the view; the map's own floor back after. */
+function holdCityZoom(on) {
+  if (on === Boolean(state.cityZoomHeld)) return;
+  state.cityZoomHeld = on;
+  if (on) {
+    worldCamera.minPixelsPerWorldUnit = CITY_ZOOM.min;
+    worldCamera.maxPixelsPerWorldUnit = CITY_ZOOM.max;
+    worldCamera.pixelsPerWorldUnit = Math.min(CITY_ZOOM.max, Math.max(CITY_ZOOM.min, worldCamera.pixelsPerWorldUnit));
+  } else {
+    worldCamera.maxPixelsPerWorldUnit = undefined;
+    updateZoomFloor();
+  }
+}
+
+/* Walking up to a city's gate goes in, no Enter needed (user, 2026-12-02):
+   a city is drawn on the world map, so stepping onto its streets is just
+   more walking. Only on walking up to it: a place come within reach of
+   while standing still -- the map opening beside one, coming out of its
+   gate, a refusal -- is held (`cityHeld`) until the player is away from it
+   again; Enter still goes in there. Not judged mid-walk: a walk passing a
+   gate does not turn in, and a "go into" walk goes in on its own at its
+   end (service._reach_stop). */
+let cityHeld = null;
+let lastStood = null;
+function walkIntoCity(near) {
+  // Inside (or the frame the mirror says so): coming back out at a gate is
+  // not a step toward it.
+  if (store.getState()?.local) { lastStood = null; return; }
+  const at = `${state.player.x},${state.player.y}`;
+  const moved = lastStood !== null && at !== lastStood;
+  lastStood = at;
+  if (state.travel) return;
+  const uid = near?.uid ?? null;
+  if (uid === cityHeld) return;
+  cityHeld = uid;
+  if (!moved || !near?.shape?.gates?.length || session?.entering) return;
+  session.enter(uid);
+}
+
+/* Where the player last stood on a city's streets, on the map: inside one
+   of its buildings (its floor plan) the world view shows them there, at the
+   door they went in by, and C centres on it -- their map position is the
+   gate they came into the city by, where nothing is drawn (user,
+   2026-12-02: "I'm inside but C does nothing"). Forgotten out of the place. */
+let cityLeftAt = null;
+store.subscribe((mirror) => mirror?.local?.poi_uid ?? null, (uid) => {
+  if (uid == null) cityLeftAt = null;
+});
+
+function cityMode() {
+  return state.inPoi && view === "world" && Boolean(rooms.cityScene);
+}
+
+/* Stands the city the player is in on the map: its corner, and the ground
+   under it read off the loaded terrain. Redraws it when that changes. */
+function placeCity() {
+  const uid = rooms.cityUid;
+  const poi = uid ? allPois.find((p) => p.uid === uid) : null;
+  if (!poi || !state.window) { cityOrigin = null; return; }
+  cityOrigin = { x: poi.world_x, y: poi.world_y };
+  const win = state.window;
+  const changed = rooms.cityScene.setPlacement({
+    originX: poi.world_x, originY: poi.world_y, key: `${padsVersion}`,
+    groundAt: (x, y) => windowHeight(win, x, y),
+  });
+  if (changed && rooms.view) state.localCenter = rooms.render(rooms.view);
+}
+
 function renderWorld(timestamp) {
   const tint = worldTint(worldClock.hour());
   scene.setDaylight(tint);
   markers?.setDaylight(tint);
+  const inCity = cityMode();
+  holdCityZoom(inCity);
+  markers?.setHiddenPoi(inCity ? rooms.cityUid : null);
+  // In the city the player's own figure stands at their spot on its
+  // streets (the plumb bob over it zoomed out, as anywhere); the city's own
+  // pin is not drawn.
+  state.playerShown = inCity ? walkerOnMap() : (state.inPoi ? cityLeftAt : null);
+  if (inCity && state.playerShown) cityLeftAt = state.playerShown;
+  state.bodyMarks = bodyMarks(inCity);
+  // The building lit for the player, named over it (poi-hud.js).
+  state.cityBuilding = inCity ? rooms.cityScene?.litBuilding?.() ?? null : null;
+  rooms.cityScene?.setPinShown(!inCity);
+  if (inCity) {
+    placeCity();
+    // On arriving, the camera goes to the walker once the city stands.
+    if (!cityCentred) restCityCamera(true);
+    rooms.setDaylight(tint);
+    rooms.setZoom(camera.pixelsPerWorldUnit / CELL_WORLD);
+    // Cut through the buildings only while one hides the player.
+    rooms.cityScene?.setView(camera.azimuth, camera.pitch ?? REST_PITCH);
+    stepCityWalk(timestamp);
+    // The door, or the gate, stood at, as the local view offered it.
+    const walk = rooms.cityWalk;
+    const door = walk?.doorNear();
+    ui.setPrompt(door ? `Press Enter to go into ${door.name}`
+      : walk?.gateNear() ? "Press Enter to leave the city" : null);
+  }
   // No frame request of its own for a running clock: a full-map frame costs
   // tens of ms, and asking for one every frame kept the GPU pinned. The
   // light moves on each clock revision instead (worldClock.onChange below
@@ -781,6 +1030,16 @@ function renderWorld(timestamp) {
   // The map's annotations (borders, the trail, the weather drawn over the
   // map) are placed for the map's camera and are left out of the eye's view.
   if (!eye) borderLines.render(gfx.renderer, gfx.camera, gfx.drawSize);
+  // The city walked, in detail (its low-fidelity model hidden), before the
+  // markers: the line round the player's street keeps no depth (city.scene.js
+  // drawOutline), so the player's figure, drawn after it, covers it.
+  if (inCity) gfx.renderer.render(rooms.scene, drawCamera);
+  // Zoomed in, the waysides' rings lie on the ground: before the markers,
+  // so a person standing on one hides it.
+  if (!eye) waysideHud.renderGround({
+    renderer: gfx.renderer, camera3d: gfx.camera, view: camera, spots: store.getState()?.waysides,
+    state, win: scene.drawnWindow(),
+  });
   markers.update();
   gfx.renderer.render(markers.scene, drawCamera);
   const heightAt = (x, y) => Math.max(0, surfaceHeight(state, x, y) ?? 0);
@@ -788,7 +1047,7 @@ function renderWorld(timestamp) {
   // the dots behind them.
   if (!eye) {
     trailHud.render({
-      renderer: gfx.renderer, camera: gfx.camera, view: camera, heightAt, pixelScale: gfx.pixelScale,
+      renderer: gfx.renderer, camera: gfx.camera, view: camera, heightAt, pixelScale: gfx.drawScale,
     });
     // Last into the picture, so it falls in front of the ground and the
     // markers it is not behind, and is pixelated with them.
@@ -796,10 +1055,15 @@ function renderWorld(timestamp) {
       renderer: gfx.renderer, camera: gfx.camera, view: camera, drawSize: gfx.drawSize,
       win: state.window, roofs: markers.roofs, explored: exploredOnly ? explored : null, heightAt,
       seconds: timestamp / 1000,
-      pixelScale: gfx.pixelScale,
+      pixelScale: gfx.drawScale,
     });
   }
-  ui.setPrompt(session?.refreshPrompt() ? "Press Enter to enter location" : null);
+  // In city mode the prompt is the door's or gate's (set above).
+  if (!inCity) {
+    const near = session?.refreshPrompt();
+    ui.setPrompt(near ? "Press Enter to enter location" : null);
+    walkIntoCity(near);
+  }
   ui.setCoords(state.player.x, state.player.y);
   ui.setGround(groundName(state, state.player.x, state.player.y),
     regionName(state, state.player.x, state.player.y));
@@ -818,11 +1082,16 @@ function renderWorld(timestamp) {
     return;
   }
   // After the markers, so each tag stands on the pillar as drawn this frame.
-  poiHud.update({
+  // Walking a city's streets, the map's places are out of the picture: no
+  // POI tags or edge arrows.
+  if (inCity) poiHud.cityOverlay({ camera, size: gfx.size, state });
+  else poiHud.update({
     camera, size: gfx.size, state, anchors: markers.poiAnchors(), playerZ: markers.playerHeight(),
-    playerPx: markers.playerPixelHeight(),
+    playerPx: markers.playerPixelHeight(), hiddenAt,
   });
-  groundItemHud.update({ camera, size: gfx.size, items: store.getState()?.ground_items, state });
+  // Overworld drops: not in a city's streets, which are a map of their own.
+  if (inCity) groundItemHud.hide();
+  else groundItemHud.update({ camera, size: gfx.size, items: store.getState()?.ground_items, state, hiddenAt });
   waysideHud.update({ camera, size: gfx.size, spots: store.getState()?.waysides, state });
   goalHud.update({ camera, size: gfx.size, travel: state.travel, heightAt });
 }
@@ -890,11 +1159,19 @@ function stepCityWalk(timestamp) {
   state.cityWalk = Boolean(city);
   if (!city) { cityWalkFrame = 0; return; }
   const fighting = store.getState()?.combat?.active === true;
-  const direction = heldKeys.size && !fighting ? movementDirection(camera) : null;
-  if (direction) {
-    const seconds = cityWalkFrame ? Math.min(MAX_FRAME_SECONDS, (timestamp - cityWalkFrame) / 1000) : 0;
+  const keys = heldKeys.size && !fighting ? movementDirection(camera) : null;
+  // The keys, or a fight, take over from a walk to a door picked on the map.
+  if (keys || fighting) city.cancelRoute();
+  const seconds = cityWalkFrame ? Math.min(MAX_FRAME_SECONDS, (timestamp - cityWalkFrame) / 1000) : 0;
+  const walked = keys
+    ? { under: city.walk(keys, seconds * moveSpeedMultiplier(), cityPendingRoom), direction: keys }
+    : city.stepRoute(seconds * moveSpeedMultiplier(), cityPendingRoom);
+  const direction = walked?.direction ?? null;
+  if (walked) {
+    // The figure faces the way it walks (markers.js), on the map in the city.
+    if (direction) state.player.facing = Math.atan2(direction[1], direction[0]);
     cityWalkFrame = timestamp;
-    const under = city.walk(direction, seconds * moveSpeedMultiplier(), cityPendingRoom);
+    const { under } = walked;
     const at = rooms.view?.current_room?.uid;
     if (under && under !== at && under !== cityPendingRoom) {
       cityPendingRoom = under;
@@ -903,7 +1180,10 @@ function stepCityWalk(timestamp) {
         .finally(() => { if (cityPendingRoom === under) cityPendingRoom = null; });
     }
     const spot = city.walker;
-    if (spot) {
+    if (spot && cityMode() && cityOrigin) {
+      cameraPan = null;
+      centreOnWalker();
+    } else if (spot) {
       cameraPan = null;
       localCamera.targetX = spot.x;
       localCamera.targetY = spot.y;
@@ -912,6 +1192,8 @@ function stepCityWalk(timestamp) {
   } else {
     cityWalkFrame = 0;
   }
+  // The companions walk on after the player, and settle once they stop.
+  if (city.stepParty(timestamp, state.player.facing ?? -Math.PI / 2)) requestDraw();
   reportCitySpot(city, Boolean(direction));
   // Loading zones, a couple of times a second.
   if (timestamp - cityZonesAt < LOADING_ZONE_MS) return;
@@ -932,6 +1214,10 @@ function renderLocal(timestamp) {
   rooms.setZoom(localCamera.pixelsPerWorldUnit);
   rooms.stepPop(timestamp);
   stepCityWalk(timestamp);
+  // What the floor plan covers, once a frame (a walk over every mesh).
+  const box = rooms.canStack && !localStacked ? rooms.bounds() : null;
+  holdLocalZoom(box);
+  drawWorldBehind(box);
   poseDrawingCamera();
   gfx.renderer.render(rooms.scene, gfx.camera);
   // The room graph has a coordinate space of its own, so the world position
@@ -1002,9 +1288,13 @@ function stepCameraPan(timestamp) {
    the map is big on screen, finer as zooming out shrinks it (pixelScaleFor
    in core/gfx.js). On the world map that is one terrain block; on the local
    map, one wall bar. */
+const CITY_PIXEL_SCALE = 0.5;
 function legibleScale() {
   if (view === "local") return pixelScaleFor(rooms.barWidth * camera.pixelsPerWorldUnit, gfx.pixelScale);
   const block = worldZoom() * (state.window?.step || 1);
+  // Walking a city, drawn finer (user, 2026-12-02: "decrease pixelation in
+  // cities"): at least CITY_PIXEL_SCALE of the screen's resolution.
+  if (cityMode()) return Math.max(CITY_PIXEL_SCALE, pixelScaleFor(block, gfx.pixelScale));
   return pixelScaleFor(block, gfx.pixelScale);
 }
 
@@ -1015,12 +1305,164 @@ function legibleScale() {
    world view after stepFollow, so the terrain is drawn from the same pose
    the HUD tags are placed from. */
 let snapOffset = [0, 0];
+/* Behind a floor plan, the world it stands in, very dark (user,
+   2026-12-02: "a very dark version of the outside world instead of black"):
+   the ground round the place, in a disc, seen from the local camera's
+   angle, the plan's middle on the place's own spot (a city building's on
+   its lot), a plan cell PLAN_CELL_WORLD of a world cell, then dimmed under WORLD_BEHIND_DARK of black. Not behind the stacked view, a model to turn
+   any way, below the ground too; not behind a city drawn on its own. */
+const PLAN_CELL_WORLD = 0.5;
+// How high over the ground a city building's own model is cut away behind
+// its plan, in world units: over the paving and a yard's low wall.
+const CITY_STREET_CLEAR = 1;
+const WORLD_BEHIND_DARK = 0.6;
+// The disc of world shown, as a share of the plan's half-diagonal, and the
+// share of it its edge fades over.
+const WORLD_BEHIND_REACH = 3;
+const WORLD_BEHIND_EDGE = 0.6;
+let worldDimmer = null;
+function drawWorldBehind(box) {
+  if (!scene || !state.window || !box) return;
+  const local = store.getState()?.local;
+  const planCell = rooms.cellSize;
+  // The whole plan's box, in cells (what the place's model on the map and
+  // a city building's lot are made from), else what is drawn of it.
+  const [px0, py0, px1, py1] = rooms.planBounds
+    ?? [box.min.x / planCell, box.min.y / planCell, box.max.x / planCell, box.max.y / planCell];
+  let at, perCell;
+  if (local?.lot_plan) {
+    // A city building drawn from its plan: the plan where it stands on its
+    // lot (mapgen/local/fit_lots.py place), unstretched.
+    const { scale, at: [ax, ay] } = local.lot_plan;
+    at = { x: ax + scale * (px0 + px1) / 2, y: ay + scale * (py0 + py1) / 2 };
+    perCell = scale;
+  } else if (local?.lot) {
+    // A city building: the plan stretched over its lot (mapgen/local/
+    // fit_lots.py), at one scale here, the mean of its two.
+    const [x0, y0, x1, y1] = local.lot;
+    at = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    perCell = Math.sqrt(((x1 - x0) / Math.max(px1 - px0, 1e-6)) * ((y1 - y0) / Math.max(py1 - py0, 1e-6)));
+  } else {
+    const poi = local?.poi_uid ? allPois.find((p) => p.uid === local.poi_uid) : null;
+    at = poi && Number.isFinite(poi.world_x) ? { x: poi.world_x + 0.5, y: poi.world_y + 0.5 }
+      : state.playerShown ?? state.player;
+    // World cells to a plan cell: what a city's buildings come to on their
+    // lots (fit_lots), so every building is drawn at one scale against the
+    // world -- fitted to the map's 12-cell model a small place's rooms came
+    // out a third of a terrain cell (user, 2026-12-02).
+    perCell = PLAN_CELL_WORLD;
+  }
+  if (!at) return;
+  const middle = { x: (px0 + px1) / 2 * planCell, y: (py0 + py1) / 2 * planCell };
+  const wx = at.x + ((localCamera.targetX - middle.x) / planCell) * perCell;
+  const wy = at.y + ((localCamera.targetY - middle.y) / planCell) * perCell;
+  const view = {
+    ...worldCamera, azimuth: localCamera.azimuth, pitch: localCamera.pitch,
+    pixelsPerWorldUnit: localCamera.pixelsPerWorldUnit * planCell / perCell,
+  };
+  // The player's floor a storey or more up: the ground that far below it.
+  const up = (rooms.groundBelow / planCell) * perCell;
+  // Heights at the world's own scale: the local map's storey is the world
+  // map's (floorplan.scene.js STOREY_CELLS).
+  const ground = Math.max(0, surfaceHeight(state, at.x, at.y) ?? 0);
+  centerOn(view, wx, wy, ground + up);
+  applyTo(view, gfx.camera, gfx.drawSize.width, gfx.drawSize.height, drawnHeights("world"));
+  scene.setDetail(view.pixelsPerWorldUnit * (state.window?.step || 1) * gfx.pixelScale);
+  // The ground drawn flat at the place's own height, as its plan is: on its
+  // hills a road under the place slid about as the map turned (user,
+  // 2026-12-07). Not round a city's building, whose city stands on them.
+  scene.setFlat(local?.lot ? null : ground);
+  scene.render(gfx.renderer, gfx.camera);
+  scene.setFlat(null);
+  // Round a city's building, the city (user, 2026-12-02), as the map draws
+  // it, with the building itself cut away above its street (it is the
+  // plan); no people, nor the places the map draws at its own zoom's size.
+  if (markers && local?.lot) {
+    const street = Math.max(0, surfaceHeight(state, at.x, at.y) ?? 0) + CITY_STREET_CLEAR;
+    // In front of the building, cut out to the disc's edge.
+    const discWorld = Math.hypot(px1 - px0, py1 - py0) / 2 * WORLD_BEHIND_REACH * perCell;
+    markers.backdrop(true, local.lot, street, discWorld);
+    gfx.renderer.render(markers.scene, gfx.camera);
+    markers.backdrop(false);
+  }
+  // Only the world round the place, in a disc (user, 2026-12-02: "only
+  // show a circle sample of the world around the poi"): its middle the
+  // plan's, as far out as WORLD_BEHIND_REACH of the plan's own reach; past
+  // it the map's plain background.
+  const reach = Math.hypot(px1 - px0, py1 - py0) / 2 * planCell * WORLD_BEHIND_REACH;
+  const [sx, sy] = worldDeltaToScreen(localCamera, middle.x - localCamera.targetX, middle.y - localCamera.targetY,
+    -rooms.groundBelow);
+  const ppu = localCamera.pixelsPerWorldUnit;
+  const flat = Math.sin(localCamera.pitch);
+  worldDimmer ||= dimmer();
+  const u = worldDimmer.uniforms;
+  u.uCentre.value.set(2 * sx / gfx.size.width, -2 * sy / gfx.size.height);
+  u.uRadius.value.set(2 * reach * ppu / gfx.size.width, Math.max(0.05, flat) * 2 * reach * ppu / gfx.size.height);
+  gfx.renderer.render(worldDimmer.scene, worldDimmer.camera);
+  gfx.renderer.clearDepth();
+}
+
+/* A full-screen sheet over the world drawn behind a plan: WORLD_BEHIND_DARK
+   of black inside the disc (uCentre, uRadius: in clip space, an ellipse as
+   a ground circle seen at the camera's tilt), the plain background past it,
+   blended over its last WORLD_BEHIND_EDGE. */
+function dimmer() {
+  const background = new THREE.Color(BACKGROUND);
+  const uniforms = {
+    uCentre: { value: new THREE.Vector2() },
+    uRadius: { value: new THREE.Vector2(1, 1) },
+  };
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: "varying vec2 vAt; void main() { vAt = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+    fragmentShader: `uniform vec2 uCentre; uniform vec2 uRadius; varying vec2 vAt;
+void main() {
+  float out_ = smoothstep(1.0 - ${WORLD_BEHIND_EDGE.toFixed(3)}, 1.0, length((vAt - uCentre) / uRadius));
+  vec3 colour = mix(vec3(0.0), vec3(${background.r.toFixed(4)}, ${background.g.toFixed(4)}, ${background.b.toFixed(4)}), out_);
+  gl_FragColor = vec4(colour, mix(${WORLD_BEHIND_DARK.toFixed(3)}, 1.0, out_));
+}`,
+    transparent: true, depthTest: false, depthWrite: false,
+    // Both faces: the projection is mirrored (core/gfx.js), and a one-sided
+    // sheet was culled and never drawn.
+    side: THREE.DoubleSide,
+  }));
+  sheet.frustumCulled = false;
+  const sheetScene = new THREE.Scene();
+  sheetScene.add(sheet);
+  return { scene: sheetScene, camera: new THREE.Camera(), uniforms };
+}
+
+/* The local map's zoom held out no further than a little past the whole
+   place (user, 2026-12-02: "limit the zoom out ceiling"): LOCAL_ZOOM_OUT of
+   the zoom that fits it, at the camera's angle now. */
+const LOCAL_ZOOM_OUT = 0.5;
+function holdLocalZoom(box) {
+  localCamera.minPixelsPerWorldUnit = box ? fitBox(box.min, box.max, OVERVIEW_FILL).zoom * LOCAL_ZOOM_OUT
+    : MIN_PIXELS_PER_UNIT;
+}
+
+// World units of room under the sea and over the map's tallest ground for
+// what the world map draws: a city's foundations below, its tallest tower,
+// a marker's pole and the cloud wall above (the clouds reach past the
+// ground's top, hence its height counted twice).
+const WORLD_BELOW = 50;
+const WORLD_ABOVE = 300;
+
+/* The heights everything the world map draws stands between, for the
+   camera's depth (core/camera.js applyTo); the local map's scenes keep
+   its default. Undefined before a window is loaded. */
+function drawnHeights(name = view) {
+  const win = state.window;
+  if (name !== "world" || !win) return undefined;
+  return { low: -WORLD_BELOW, high: 2 * heightPerLevel(win) * win.levels + WORLD_ABOVE };
+}
+
 function poseDrawingCamera() {
   if (aimAtBuilding(gfx.drawSize)) { snapOffset = [0, 0]; return; }
   if (inFirstPerson()) { snapOffset = [0, 0]; poseEye(); return; }
   const [targetX, targetY, offsetX, offsetY] = snapToPixels(camera, 1 / gfx.pixelScale);
   snapOffset = [offsetX, offsetY];
-  applyTo({ ...camera, targetX, targetY }, gfx.camera, gfx.drawSize.width, gfx.drawSize.height);
+  applyTo({ ...camera, targetX, targetY }, gfx.camera, gfx.drawSize.width, gfx.drawSize.height, drawnHeights());
 }
 
 /* The first-person eye, stood on the player. Its height eases onto the
@@ -1102,7 +1544,7 @@ function frame(timestamp) {
   // Between frames the camera is left unsnapped and canvas-sized, the pose
   // the picture is seen at once slid, so a pointer pick (aimRay) lands on
   // what is under it.
-  if (!aimAtBuilding(gfx.size)) applyTo(camera, gfx.camera, gfx.size.width, gfx.size.height);
+  if (!aimAtBuilding(gfx.size)) applyTo(camera, gfx.camera, gfx.size.width, gfx.size.height, drawnHeights());
   window.__viewer.frames += 1;
   if ((heldKeys.size || travelStop()) && view === "world") requestDraw();
   else if (heldKeys.size && view === "local" && rooms.cityWalk) requestDraw();
@@ -1302,6 +1744,8 @@ function frameStacked() {
    middle from the local camera's angle, at any pitch from straight below to
    straight above: the ground-plane camera maths (core/camera.js) holds
    only above the horizon. Returns whether it did. */
+// World units of clearance round the building for the stacked view's depth.
+const STACK_DEPTH_MARGIN = 50;
 function aimAtBuilding(size) {
   if (view !== "local" || !localStacked) return false;
   const box = rooms.bounds();
@@ -1309,7 +1753,13 @@ function aimAtBuilding(size) {
   applyTo(localCamera, gfx.camera, size.width, size.height);
   const mid = box.getCenter(new THREE.Vector3()).add(stackPan);
   const { azimuth, pitch } = localCamera;
-  const far = 100000;
+  // Only as far back as the building's own reach, and as deep: a fixed
+  // 100,000 back made the depth too coarse to tell its trim from its walls.
+  const radius = box.getBoundingSphere(new THREE.Sphere()).radius + stackPan.length();
+  const far = radius + STACK_DEPTH_MARGIN;
+  gfx.camera.near = 1;
+  gfx.camera.far = 2 * far;
+  gfx.camera.updateProjectionMatrix();
   gfx.camera.up.set(-Math.sin(pitch) * Math.cos(azimuth), -Math.sin(pitch) * Math.sin(azimuth), Math.cos(pitch));
   gfx.camera.position.set(
     mid.x + Math.cos(pitch) * Math.cos(azimuth) * far,
@@ -1364,6 +1814,19 @@ function cameraAtLastLocalC() {
 
 function showView(name, { ifShown = false } = {}) {
   if (name === "local" && !state.inPoi) return;
+  // A grid city's streets are drawn on the world map (city mode), not in
+  // the local view: arriving on them opens the world view on the walker.
+  const toCity = name === "local" && Boolean(rooms.cityScene);
+  if (toCity) {
+    if (ifShown && view !== "world") return;
+    const arriving = view !== "world";
+    name = "world";
+    if (arriving) {
+      state.cameraOnPlayer = false;
+      worldCamera.pixelsPerWorldUnit = CITY_ZOOM.start;
+      cityCentred = false;
+    }
+  }
   // A redraw in place (a gate opened) repaints the local map without
   // switching to it from the world view.
   if (ifShown && view !== name) return;
@@ -1479,26 +1942,45 @@ async function boot() {
   centerOnPlayer();
   restoreWorldCamera();
 
-  const { waterLut, seaLevelLut } = biomeLuts(
+  const { waterLut, seaLevelLut, wayLut } = biomeLuts(
     payload.palette_names, payload.water_names, payload.sea_level_names);
   state.waterLut = waterLut;
   state.seaLevelLut = seaLevelLut;
+  state.wayLut = wayLut;
+  // What each biome is made of (rock, sand, forest ...), which decides the
+  // shape and grain its ground is drawn with (terrain/relief.js).
+  state.reliefLut = reliefLut(
+    payload.palette_names, payload.water_names, payload.sea_level_names, payload.surfaces);
 
   scene = createTerrainScene(
-    createPaletteTexture(payload.palette_names, payload.palette, payload.water_names, payload.surfaces),
+    createPaletteTexture(payload.palette_names, payload.palette, payload.water_names, payload.surfaces,
+      state.reliefLut),
     payload.palette.ocean, payload.palette_names.indexOf("ocean"));
   markers = createMarkers(state, markerView);
   markers.setPlayerHidden(firstPerson.on);
+  // A city's outline arriving levels the ground under it to that shape.
+  markers.whenFootprint(() => {
+    if (!state.window) return;
+    digPoiPads();
+    markers.rebuildPois();
+    requestDraw();
+  });
   // Little figures for people (docs/plans/plan-people-on-maps.md): the
   // player in their own outfit, and whoever the map being looked at shows
   // (game/people_map.py) -- in sight on the world map, by room or street in
   // a place.
   store.subscribe((mirror) => [mirror?.player?.outfit ?? null, mirror?.player?.uid ?? ""],
     ([outfit, uid]) => markers.setPlayerOutfit(outfit, uid));
-  store.subscribe((mirror) => mirror?.people_map ?? null, (map) => {
+  store.subscribe((mirror) => Boolean(mirror?.player?.dead), (dead) => { markers.setPlayerDead(dead); requestDraw(); });
+  // On a floor plan the player stands just inside the door they came in by
+  // (floorplan.scene.js addYou); a city draws its walker for them.
+  store.subscribe((mirror) => [mirror?.people_map ?? null, mirror?.player?.outfit ?? null,
+    mirror?.player?.uid ?? "", mirror?.player?.name ?? "", Boolean(mirror?.player?.dead)],
+  ([map, outfit, uid, name, dead]) => {
     const list = map?.people || [];
     markers.setPeople(map?.kind === "world" ? list : []);
-    rooms.setPeople(map?.kind === "world" ? [] : list);
+    const you = map?.kind === "place" ? [{ uid, name, outfit, down: dead, dead, player: true }] : [];
+    rooms.setPeople(map?.kind === "world" ? [] : [...you, ...list]);
     requestDraw();
   });
   poiList.then((payload) => markers.prefetchModels(payload.pois || []), () => {});
@@ -1566,7 +2048,12 @@ let poiFingerprint = null;
 let allPois = [];
 // What `showPois` last drew, so a toggle that changes nothing costs nothing.
 let shownPois = null;
+// The places `digPoiPads` last levelled ground for (see showPois).
+let dugPois = null;
 let poiPoll = null;
+// A place not seen yet is a bare "?" (service._plain_marker): no model, so
+// no ground levelled under it. A built city tile is sent whole while unseen.
+const standsOnPad = (poi) => poi.seen !== false || poi.has_model !== false;
 
 /* The terrain cells each POI's model stands on, flattened to one level so a
    model wider than a cell can sit flush on them (terrain/pads.js). Dug here
@@ -1578,23 +2065,38 @@ let padEdits = [];
 // centred on the POI's cell.
 const POI_PAD_SPAN = POI_WORLD_SPAN + 3;
 
+// Bumped each time the pads are dug again: the city drawn in detail stands
+// on the dug ground, and is stood again when it changes (placeCity).
+let padsVersion = 0;
+
 function digPoiPads() {
   if (!state.window || !scene) return;
+  padsVersion += 1;
   restorePads(state.window, padEdits);
-  padEdits = digPads(state.window, state.pois, state.waterLut, { span: POI_PAD_SPAN }).saved;
+  // A city is levelled to its own outline once its model is loaded
+  // (markers.js footprintOf), its box until then.
+  padEdits = digPads(state.window, state.pois.filter(standsOnPad), state.waterLut, {
+    span: POI_PAD_SPAN, footprintOf: (uid) => markers?.footprintOf(uid) ?? null,
+  }).saved;
+  markers?.groundChanged();
   // Re-uploads the planes and rebuilds the chunks (see setWindow in
   // terrain.scene.js) -- a CPU pass, but only when the POI list changes.
   scene.setWindow(state.window);
 }
 
-async function loadPois(request = api.pois()) {
+async function loadPois(request = api.pois(poiFingerprint)) {
   try {
     const payload = await request;
+    // The server says when nothing changed (its `version`), so an
+    // unchanged list is neither sent nor stringified to find that out.
+    if (payload.unchanged) return;
     const pois = payload.pois || [];
-    const fingerprint = JSON.stringify(pois);
+    const fingerprint = payload.version || JSON.stringify(pois);
     if (fingerprint === poiFingerprint) return;
     poiFingerprint = fingerprint;
     allPois = pois;
+    // Seen places' names, marked in the story (chat/names.js).
+    providePlaces(pois);
     showPois();
   } catch (error) {
     console.warn("POI list unavailable:", error);
@@ -1609,14 +2111,20 @@ function showPois() {
   const everything = !labels || labels.checked;
   const visible = allPois.filter((poi) => (poi.seen !== false || everything)
     && (!exploredOnly || explored.has(poi.world_x, poi.world_y)));
-  // Digging the pads re-uploads the terrain, which is slow on a big map:
-  // only when what is drawn actually changed, not on every toggle.
   const key = JSON.stringify(visible);
   if (key === shownPois) return;
   shownPois = key;
   state.pois = visible;
   try {
-    digPoiPads();
+    // Digging the pads re-uploads the terrain and rebuilds every chunk,
+    // which is slow on a big map: only when the places that stand on a pad
+    // changed. A bare "?" has no model and no pad, so the labels toggle,
+    // which shows or hides only those, never digs.
+    const padKey = JSON.stringify(visible.filter(standsOnPad));
+    if (padKey !== dugPois) {
+      dugPois = padKey;
+      digPoiPads();
+    }
     markers?.rebuildPois();
     requestDraw();
   } catch (error) {
@@ -1724,6 +2232,22 @@ function surfaceUnder(xPix, yPix) {
   return [x, y, Math.max(0, surfaceHeight(state, x, y) ?? 0)];
 }
 
+/* Whether something drawn stands in front of the world point (x, y, z),
+   which is drawn at canvas pixel (px, py): a hill, if the terrain drawn at
+   that pixel is higher ground elsewhere, or a place's model, if the view ray
+   through it meets one before the point (other than `skipUid`'s own). A DOM
+   mark over the map has no depth of its own, so without this it showed
+   through both. On one view ray higher is nearer the camera, so terrain
+   drawn at the pixel above the point's height is in front of it. */
+function hiddenAt(px, py, x, y, z, skipUid = null) {
+  const [sx, sy, sz] = surfaceUnder(px, py);
+  if (sz > z + 0.5 && Math.hypot(sx - x, sy - y) > 1.5) return true;
+  raycaster.setFromCamera(new THREE.Vector2(
+    (px / gfx.size.width) * 2 - 1, -(py / gfx.size.height) * 2 + 1), gfx.camera);
+  const hit = markers?.modelHit(raycaster, skipUid);
+  return Boolean(hit) && hit.distance < raycaster.ray.origin.distanceTo(new THREE.Vector3(x, y, z)) - 0.5;
+}
+
 // How near a place's marker, in CSS pixels, a double-click picks the place
 // rather than the ground beside it.
 const POI_PICK_PX = 18;
@@ -1793,7 +2317,7 @@ async function travelToPointer(event) {
 }
 
 function pickRoom(event) {
-  if (view !== "local") return;
+  if (view !== "local" && !cityMode()) return;
   if (pressTravel > CLICK_SLOP_PX) return;
   aimRay(event);
   const roomUid = rooms.pick(raycaster);
@@ -1817,7 +2341,7 @@ function hideRoomTooltip() {
   if (roomTooltip) roomTooltip.hidden = true;
 }
 function hoverRoom(event) {
-  if (view !== "local" || event.buttons) {
+  if ((view !== "local" && !cityMode()) || event.buttons) {
     hideRoomTooltip();
     canvas.style.cursor = "";
     if (rooms.hover(null)) requestDraw();
@@ -1829,17 +2353,28 @@ function hoverRoom(event) {
   canvas.style.cursor = rooms.pick(raycaster) ? "pointer" : "";
   if (rooms.hover(raycaster)) requestDraw();
   if (!roomTooltip) return;
-  const room = rooms.roomAt(raycaster);
-  if (!room) { hideRoomTooltip(); return; }
+  // A person's figure under the pointer before the room it stands in: their
+  // name (or "Someone" while it is not known), and "dead" for a body.
+  const person = rooms.personAt(raycaster);
+  const room = person ? null : rooms.roomAt(raycaster);
+  if (!person && !room) { hideRoomTooltip(); return; }
   const stage = roomTooltip.offsetParent || canvas.parentElement;
   const rect = stage.getBoundingClientRect();
-  roomTooltip.textContent = room.locked ? `${room.name} (locked)` : room.name;
-  roomTooltip.classList.toggle("locked", Boolean(room.locked));
+  if (person) {
+    const name = person.name || "Someone";
+    roomTooltip.textContent = person.dead ? `${name} (dead)` : name;
+  } else {
+    roomTooltip.textContent = room.locked ? `${room.name} (locked)` : room.name;
+  }
+  roomTooltip.classList.toggle("locked", Boolean(room?.locked));
   roomTooltip.hidden = false;
-  // Flip to the pointer's left near the right edge so it never runs off.
+  // Flip to the pointer's left near the right edge, and never past either
+  // edge: flipped, a long name ran off the left side of the map instead.
   const x = event.clientX - rect.left;
-  const flip = x + 16 + roomTooltip.offsetWidth > rect.width;
-  roomTooltip.style.left = `${flip ? x - 12 - roomTooltip.offsetWidth : x + 16}px`;
+  const width = roomTooltip.offsetWidth;
+  const flip = x + 16 + width > rect.width;
+  const left = flip ? x - 12 - width : x + 16;
+  roomTooltip.style.left = `${Math.max(4, Math.min(left, rect.width - width - 4))}px`;
   roomTooltip.style.top = `${event.clientY - rect.top + 14}px`;
 }
 
@@ -1928,6 +2463,12 @@ store.subscribe((mirror) => mirror?.system?.time_speeds ?? [], (speeds) => {
 });
 ui.setRestSpan({
   min: RESTING_SPAN_MIN, max: RESTING_SPAN_MAX, step: RESTING_SPAN_STEP, value: restingSpanUnits,
+});
+// The Map page's Reset (game/settings.js): C zoom back to its default.
+document.addEventListener("settings-reset", (event) => {
+  if (event.detail?.page !== "map") return;
+  setRestingSpan(RESTING_SPAN_DEFAULT);
+  ui.showRestSpan(restingSpanUnits);
 });
 // Hovering a place's tag lights its model on the map.
 const poiHud = createPoiHud(document.getElementById("poi-hud"), {
@@ -2029,7 +2570,7 @@ store.subscribe((mirror) => mirror?.player?.uid ?? null, (uid) => {
 
 const freeMoveToggle = document.getElementById("free-move-toggle");
 if (freeMoveToggle) {
-  try { freeMoveToggle.checked = localStorage.getItem("viewer.freeMovement") === "on"; } catch { /* default off */ }
+  try { freeMoveToggle.checked = localStorage.getItem("viewer.freeMovement") !== "off"; } catch { /* default on */ }
   const applyFreeMove = () => {
     state.freeMovement = freeMoveToggle.checked;
     if (!state.freeMovement) heldKeys.clear();
@@ -2054,7 +2595,7 @@ attachInput(canvas, {
   state,
   size: gfx.size,
   bounds: () => (view === "world"
-    ? { width: state.worldWidth, height: state.worldHeight }
+    ? cityBounds() || { width: state.worldWidth, height: state.worldHeight }
     : null),
   onManualCamera: () => { cameraPan = null; },
   onManualRotate: () => { chasing = false; },
@@ -2068,11 +2609,14 @@ attachInput(canvas, {
      avoids. */
   cameraPivot: () => {
     if (view !== "world" || !state.cameraOnPlayer) return null;
-    const height = markers?.playerHeight() ?? 0;
-    const [xPix, yPix] = worldDeltaToScreen(
-      camera, state.player.x - camera.targetX, state.player.y - camera.targetY, height);
+    // Walking a city the player is the walker on its streets; their map
+    // position stays at the gate they came in by.
+    const [x, y, height] = cityMode()
+      ? walkerAim() ?? [] : [state.player.x, state.player.y, markers?.playerHeight() ?? 0];
+    if (x === undefined) return null;
+    const [xPix, yPix] = worldDeltaToScreen(camera, x - camera.targetX, y - camera.targetY, height);
     if (Math.abs(xPix) > gfx.size.width / 2 || Math.abs(yPix) > gfx.size.height / 2) return null;
-    return [state.player.x, state.player.y, height];
+    return [x, y, height];
   },
   /* The terrain surface actually drawn at screen center, for orbiting:
      orbiting the z=0 point under it swings tall ground around. */
@@ -2116,6 +2660,9 @@ attachInput(canvas, {
   },
   orbitPivot: () => (view === "world"
     ? surfaceUnder(gfx.size.width / 2, gfx.size.height / 2) : null),
+  /* Walking a city, the wheel zooms about the middle of the view, never the
+     pointer: a zoom toward the pointer walked the view off sideways. */
+  zoomCentre: () => (cityMode() ? surfaceUnder(gfx.size.width / 2, gfx.size.height / 2) : null),
   keyActions: {
     // Snap back to the player and follow them until the next drag.
     KeyC() {
@@ -2141,13 +2688,31 @@ attachInput(canvas, {
         return;
       }
       if (view !== "world") return;
+      // Walking a city, the player's map position stays at the gate they
+      // came in by; the figure on the streets is the walker. Close on them,
+      // looking along their street (restCityCamera).
+      if (cityMode()) {
+        restCityCamera(false);
+        requestDraw();
+        return;
+      }
+      // Inside a city's building: on the door they went in by.
+      if (state.inPoi && state.playerShown) {
+        restWorldCamera();
+        worldCamera.pixelsPerWorldUnit = CITY_ZOOM.start;
+        const { x, y } = state.playerShown;
+        centerOn(worldCamera, x, y, windowHeight(state.window, x, y) ?? 0);
+        state.cameraOnPlayer = true;
+        requestDraw();
+        return;
+      }
       snapToPlayer(SNAP_SPAN);
     },
     // While walking, Enter and Escape both stop: the player stops at a
     // place's edge first and presses Enter again to go in.
     Enter() {
       // Walking a city's streets: through the door stood at, or out the gate.
-      if (view === "local" && rooms.cityWalk) {
+      if ((view === "local" || cityMode()) && rooms.cityWalk) {
         const door = rooms.cityWalk.doorNear();
         if (door) session.move(door.room);
         else if (rooms.cityWalk.gateNear()) session.leave();
@@ -2168,6 +2733,13 @@ attachInput(canvas, {
 });
 canvas.addEventListener("click", pickRoom);
 canvas.parentElement.addEventListener("dblclick", travelToPointer);
+// Walking a city, a double-click on a building walks the player to its door.
+canvas.addEventListener("dblclick", (event) => {
+  const city = rooms.cityWalk;
+  if (!cityMode() || !city || pressTravel > CLICK_SLOP_PX) return;
+  aimRay(event);
+  if (city.walkToDoorUnder(raycaster)) requestDraw();
+});
 canvas.addEventListener("pointermove", hoverRoom);
 canvas.addEventListener("pointermove", hoverPlace);
 canvas.addEventListener("pointerleave", () => {

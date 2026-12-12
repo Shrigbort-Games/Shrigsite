@@ -10,8 +10,9 @@
    to fit the ground: a square of cells around the POI is flattened to one
    level, giving a terrace the model sits flush on at any size up to the
    pad's width. Cut-and-fill, like a real building plot -- the high side is
-   carved away, the low side filled in, but only PAD_MAX_DEPTH levels' worth,
-   so a POI perched on a cliff edge gets a notch rather than a shaft.
+   carved away, the low side filled in, to the middle height of the ground
+   under it and never more than PAD_MAX_DEPTH levels from the POI's own cell,
+   so a POI sits in the land rather than at the bottom of a dug hole.
 
    This edits the loaded window's level grid, nothing on disk: generation
    owns the world's elevation and does not know where POIs are. Pure typed
@@ -30,15 +31,156 @@
 // wedged against the walls of its own hole.
 export const PAD_WORLD_SPAN = 5;
 
-// How many levels below its own cell a pad may be cut. Picking the lowest
-// cell under the footprint is what makes the pad flat, but on a steep slope
-// that is a pit several blocks deep with the building sunk at the bottom.
-export const PAD_MAX_DEPTH = 3;
+// How many levels above or below its own cell a pad may sit. Cut to the
+// lowest cell under it, three levels deep, a POI stood in a pit with sheer
+// walls round it (user, 2026-12-07: "not this dug hole thing"); the middle
+// of its ground, a level at most from its own cell, cuts and fills about
+// equally and leaves a step the ramp can lose.
+export const PAD_MAX_DEPTH = 1;
 
 // How far, in WORLD units, the ground round a pad is graded back to its own
 // height. Without it the cut is a sheer wall as tall as the cut is deep; with
-// it the walls become a slope of one-level steps.
-export const PAD_RAMP_WORLD = 5;
+// it the walls become a slope of one-level steps. Wide, so the yard runs out
+// into the land instead of ending at a rim.
+export const PAD_RAMP_WORLD = 10;
+// A large place (a city: its `shape`, game/area.py shape_of) is levelled
+// whole -- its walls' box at the middle height of its ground, cut and
+// filled -- so its streets and buildings stand on one level, as its own
+// close-up map has them (user, 2026-12-01: walking a city over the hills'
+// own ups and downs was "aggravating to navigate"). Graded back to the land
+// round it over this many world units: the land keeps its own shape there,
+// shifted by how far the city's edge was raised or cut, the shift easing
+// out. Over 14 units, as a straight blend toward the edge's level, a city
+// on a hillside stood on a smooth steep berm that read as a black band
+// (user, 2026-12-07).
+export const CITY_RAMP_WORLD = 26;
+
+/* The window cells a large place's shape covers (its centre and half
+   size, world units), or null off the window. */
+function shapeBox(win, shape) {
+  const [cx, cy] = shape.centre, [hw, hh] = shape.half;
+  const x0 = Math.floor((cx - hw - win.originX) / win.step), x1 = Math.ceil((cx + hw - win.originX) / win.step) - 1;
+  const y0 = Math.floor((cy - hh - win.originY) / win.step), y1 = Math.ceil((cy + hh - win.originY) / win.step) - 1;
+  if (x1 < 0 || y1 < 0 || x0 >= win.width || y0 >= win.height) return null;
+  return { x0: Math.max(0, x0), y0: Math.max(0, y0), x1: Math.min(win.width - 1, x1), y1: Math.min(win.height - 1, y1) };
+}
+
+// How far, in world units, the land is smoothed before a share of it shows
+// through a city's levelled ground (1 - settledness): gentle slopes, never
+// the land's own steps.
+const CITY_SMOOTH_WORLD = 7;
+
+/* Levels a large place's ground: its own cells (`inside(x, y)` on window
+   cells) at their middle level, plus (1 - settledness) of how far the land,
+   smoothed, sits from it there; then the land round it graded back over
+   `rampCells`, from the level of the nearest of its cells. Records what it
+   changes in `saved`; marks its cells in `floors`. */
+function levelPlace(win, isWater, box, inside, settledness, rampCells, saved, floors) {
+  const cells = [];
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
+      const index = y * win.width + x;
+      if (!isWater[index] && inside(x, y)) cells.push(index);
+    }
+  }
+  if (!cells.length) return null;
+  const middle = cells.map((i) => win.level[i]).sort((a, b) => a - b)[Math.floor(cells.length / 2)];
+  // The land smoothed: the mean level over a square round each cell, from
+  // a summed-area table over the box widened by the smoothing radius.
+  const r = Math.max(1, Math.round(CITY_SMOOTH_WORLD / win.step));
+  const bx0 = Math.max(0, box.x0 - r), by0 = Math.max(0, box.y0 - r);
+  const bx1 = Math.min(win.width - 1, box.x1 + r), by1 = Math.min(win.height - 1, box.y1 + r);
+  const w = bx1 - bx0 + 2, h = by1 - by0 + 2;
+  const sum = new Float64Array(w * h), count = new Float64Array(w * h);
+  for (let y = by0; y <= by1; y++) {
+    for (let x = bx0; x <= bx1; x++) {
+      const index = y * win.width + x;
+      const at = (y - by0 + 1) * w + (x - bx0 + 1);
+      const land = isWater[index] ? 0 : 1;
+      sum[at] = (land ? win.level[index] : 0) + sum[at - 1] + sum[at - w] - sum[at - w - 1];
+      count[at] = land + count[at - 1] + count[at - w] - count[at - w - 1];
+    }
+  }
+  const area = (table, x0, y0, x1, y1) => {
+    const a = (yy, xx) => table[(yy - by0) * w + (xx - bx0)];
+    return a(y1 + 1, x1 + 1) - a(y0, x1 + 1) - a(y1 + 1, x0) + a(y0, x0);
+  };
+  const keep = 1 - Math.min(1, Math.max(0, settledness));
+  const levelOf = new Map();
+  // How far each cell was raised (or cut) from the land smoothed: what the
+  // ramp carries out and eases away, never a cell's own bump.
+  const shiftOf = new Map();
+  for (const index of cells) {
+    const x = index % win.width, y = (index - x) / win.width;
+    const x0 = Math.max(bx0, x - r), x1 = Math.min(bx1, x + r), y0 = Math.max(by0, y - r), y1 = Math.min(by1, y + r);
+    const n = area(count, x0, y0, x1, y1);
+    const smooth = n ? area(sum, x0, y0, x1, y1) / n : middle;
+    levelOf.set(index, middle + (smooth - middle) * keep);
+    shiftOf.set(index, (middle - smooth) * (1 - keep));
+  }
+  for (const [index, level] of levelOf) {
+    if (!saved.has(index)) saved.set(index, { index, level: win.level[index], smooth: win.smooth[index] });
+    win.level[index] = level;
+    win.smooth[index] = Math.round((level / win.levels) * 255);
+    floors.add(index);
+  }
+  // The ramp: distance out from the place's cells (a chamfer distance
+  // transform over the box widened by the ramp), carrying the level of the
+  // nearest cell, and the land graded from it back to its own.
+  if (rampCells < 1) return middle;
+  const ox0 = Math.max(0, box.x0 - rampCells), oy0 = Math.max(0, box.y0 - rampCells);
+  const ox1 = Math.min(win.width - 1, box.x1 + rampCells), oy1 = Math.min(win.height - 1, box.y1 + rampCells);
+  const ow = ox1 - ox0 + 1, oh = oy1 - oy0 + 1;
+  const dist = new Float32Array(ow * oh).fill(Infinity);
+  const near = new Float32Array(ow * oh);
+  for (const [index, shift] of shiftOf) {
+    const x = index % win.width, y = (index - x) / win.width;
+    const at = (y - oy0) * ow + (x - ox0);
+    dist[at] = 0;
+    near[at] = shift;
+  }
+  const relax = (at, from, cost) => {
+    if (dist[from] + cost < dist[at]) { dist[at] = dist[from] + cost; near[at] = near[from]; }
+  };
+  for (let y = 0; y < oh; y++) {
+    for (let x = 0; x < ow; x++) {
+      const at = y * ow + x;
+      if (x > 0) relax(at, at - 1, 1);
+      if (y > 0) {
+        relax(at, at - ow, 1);
+        if (x > 0) relax(at, at - ow - 1, 1.414);
+        if (x < ow - 1) relax(at, at - ow + 1, 1.414);
+      }
+    }
+  }
+  for (let y = oh - 1; y >= 0; y--) {
+    for (let x = ow - 1; x >= 0; x--) {
+      const at = y * ow + x;
+      if (x < ow - 1) relax(at, at + 1, 1);
+      if (y < oh - 1) {
+        relax(at, at + ow, 1);
+        if (x < ow - 1) relax(at, at + ow + 1, 1.414);
+        if (x > 0) relax(at, at + ow - 1, 1.414);
+      }
+    }
+  }
+  for (let y = oy0; y <= oy1; y++) {
+    for (let x = ox0; x <= ox1; x++) {
+      const index = y * win.width + x;
+      const at = (y - oy0) * ow + (x - ox0);
+      const d = dist[at];
+      if (isWater[index] || floors.has(index) || !(d > 0) || d > rampCells) continue;
+      if (!saved.has(index)) saved.set(index, { index, level: win.level[index], smooth: win.smooth[index] });
+      const ground = saved.get(index);
+      const t = d / (rampCells + 1);
+      // The land as it was, shifted by the nearest edge's shift, eased out.
+      const shift = near[at] * (1 - t * t * (3 - 2 * t));
+      win.level[index] = ground.level + shift;
+      win.smooth[index] = Math.max(0, Math.min(255, Math.round(ground.smooth + (shift / win.levels) * 255)));
+    }
+  }
+  return middle;
+}
 
 /* The window cells a pad covers, as inclusive bounds clipped to the window,
    or null if the pad falls entirely outside it. */
@@ -65,16 +207,19 @@ function cellIndex(win, worldX, worldY) {
   return y * win.width + x;
 }
 
-/* The lowest level any non-water cell in `box` sits at, starting from
-   `lowest`. */
-function lowestLevel(win, isWater, box, lowest) {
+/* The middle level of the non-water cells in `box`, or `fallback` if it
+   has none. */
+function middleLevel(win, isWater, box, fallback) {
+  const levels = [];
   for (let y = box.y0; y <= box.y1; y++) {
     for (let x = box.x0; x <= box.x1; x++) {
       const index = y * win.width + x;
-      if (!isWater[index] && win.level[index] < lowest) lowest = win.level[index];
+      if (!isWater[index]) levels.push(win.level[index]);
     }
   }
-  return lowest;
+  if (!levels.length) return fallback;
+  levels.sort((a, b) => a - b);
+  return levels[Math.floor(levels.length / 2)];
 }
 
 /* Sets every non-water cell in `box` to one level, recording what was there
@@ -109,8 +254,9 @@ function digOne(win, isWater, worldX, worldY, saved, span, maxDepth) {
   if (center < 0 || isWater[center]) return null;
   const box = padFootprint(win, worldX, worldY, span);
   if (!box) return null;
-  const lowest = lowestLevel(win, isWater, box, win.level[center]);
-  const padLevel = Math.max(lowest, win.level[center] - maxDepth);
+  const own = win.level[center];
+  const middle = middleLevel(win, isWater, box, own);
+  const padLevel = Math.min(own + maxDepth, Math.max(own - maxDepth, middle));
   flatten(win, isWater, box, padLevel, saved);
   return { box, padLevel };
 }
@@ -142,7 +288,7 @@ function rampAll(win, isWater, dug, floors, saved, rampCells) {
           saved.set(index, { index, level: win.level[index], smooth: win.smooth[index] });
         }
         const ground = saved.get(index);
-        win.level[index] = Math.round(padLevel + (ground.level - padLevel) * t);
+        win.level[index] = padLevel + (ground.level - padLevel) * t;
         win.smooth[index] = Math.round(padSmooth + (ground.smooth - padSmooth) * t);
       }
     }
@@ -154,7 +300,7 @@ function rampAll(win, isWater, dug, floors, saved, rampCells) {
    256-entry byte table biomeLuts builds. Returns the undo record to hand
    restorePads before the next dig, and each POI's pad level by uid. */
 export function digPads(win, pois, waterLut, {
-  span = PAD_WORLD_SPAN, maxDepth = PAD_MAX_DEPTH, ramp = PAD_RAMP_WORLD,
+  span = PAD_WORLD_SPAN, maxDepth = PAD_MAX_DEPTH, ramp = PAD_RAMP_WORLD, footprintOf = null,
 } = {}) {
   const saved = new Map();
   const pads = new Map();
@@ -162,7 +308,24 @@ export function digPads(win, pois, waterLut, {
   const isWater = new Uint8Array(win.level.length);
   for (let i = 0; i < isWater.length; i++) isWater[i] = waterLut[win.biome[i]];
   const dug = [];
+  // A city's cells and its ramp are its own (levelPlace); no pad's ramp
+  // may dent them.
+  const cityFloors = new Set();
   for (const poi of pois || []) {
+    // A city: its own outline (its model's cells, `footprintOf`, once
+    // loaded; its box until then), levelled as far as it is settled.
+    if (poi.shape?.centre && poi.shape?.half) {
+      const box = shapeBox(win, poi.shape);
+      if (!box) continue;
+      const cells = footprintOf?.(poi.uid);
+      const inside = cells
+        ? (x, y) => cells.has(`${Math.floor(win.originX + (x + 0.5) * win.step)},${Math.floor(win.originY + (y + 0.5) * win.step)}`)
+        : () => true;
+      const level = levelPlace(win, isWater, box, inside, poi.shape.settledness ?? 0.8,
+        Math.round(CITY_RAMP_WORLD / win.step), saved, cityFloors);
+      if (level !== null) pads.set(poi.uid, level);
+      continue;
+    }
     // world_x/world_y name a CELL, and the marker stands on that cell's
     // centre (markers.js), so the pad is centred on the same point.
     const pad = digOne(
@@ -171,7 +334,7 @@ export function digPads(win, pois, waterLut, {
     pads.set(poi.uid, pad.padLevel);
     dug.push(pad);
   }
-  // Every cell saved so far is some pad's floor.
+  // Every cell saved so far is some pad's floor, or a city's ground.
   const floors = new Set(saved.keys());
   rampAll(win, isWater, dug, floors, saved, Math.round(ramp / win.step));
   return { saved: [...saved.values()], pads };

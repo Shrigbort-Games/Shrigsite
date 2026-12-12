@@ -34,10 +34,39 @@ export const REST_PITCH = (50 * Math.PI) / 180;
 export const MIN_PITCH = (8 * Math.PI) / 180;
 export const MAX_PITCH = Math.PI / 2;
 
-// How far back the camera sits. Orthographic, so this changes nothing about
-// the image -- it only has to clear the tallest terrain and stay inside the
-// depth range. Fixed, so near/far never need recomputing.
-const DISTANCE = 100000;
+/* How far back the camera sits, and its depth range, are worked out per pose
+   (depthOf) from what is on screen, not fixed. Orthographic, so the distance
+   changes nothing about the image -- but the depth buffer splits near..far
+   into 2^24 steps, and the vertex shader's float32 sums lose precision with
+   the size of the distance. Fixed at 100,000 units back, two surfaces under
+   about 0.04 world units apart flickered through each other in a walked
+   city (user, 2026-12-02); posed only as far back as the view needs, a city
+   is told apart some hundred times finer.
+
+   The heights everything drawn stands between, in world units, when a
+   caller names none: room for a local map's tallest building. */
+const DEFAULT_HEIGHTS = { low: -3000, high: 6000 };
+// World units of clearance in front of the nearest thing and past the
+// farthest, so nothing grazes the near or far plane.
+const DEPTH_MARGIN = 50;
+
+/* Where to stand an orthographic camera and how deep to look, for a view
+   `halfHeight` world units from the middle of the screen to its top edge,
+   at `pitch`, of things standing between heights `low` and `high` (world
+   units, the target's ground plane at 0): {distance, far}, near being 1.
+
+   A point at height z drawn v units up the screen from the middle lies
+   z / sin(pitch) - v * cot(pitch) toward the camera from the target, so
+   the nearest thing on screen is the highest at the bottom edge and the
+   farthest the lowest at the top edge. */
+export function depthOf(halfHeight, pitch, { low, high } = DEFAULT_HEIGHTS) {
+  const sin = Math.max(Math.sin(pitch), 1e-3);
+  const cot = Math.cos(pitch) / sin;
+  const nearest = high / sin + halfHeight * cot;
+  const farthest = low / sin - halfHeight * cot;
+  const distance = nearest + DEPTH_MARGIN;
+  return { distance, far: distance - farthest + DEPTH_MARGIN };
+}
 
 export const MIN_PIXELS_PER_UNIT = 0.01;
 export const MAX_PIXELS_PER_UNIT = 160;
@@ -166,9 +195,12 @@ export function centerOn(camera, worldX, worldY, worldZ = 0) {
    like a map instead of a slideshow. */
 export function zoomAbout(camera, factor, worldX, worldY, worldZ = 0) {
   pivotAround(camera, worldX, worldY, worldZ, () => {
+    // A camera may carry its own bounds (main.js city mode holds the zoom
+    // to a city): applied here, inside the pivot, so a zoom stopped at a
+    // bound stops the pivot's slide with it.
     camera.pixelsPerWorldUnit = clamp(
       camera.pixelsPerWorldUnit * factor,
-      camera.minPixelsPerWorldUnit || MIN_PIXELS_PER_UNIT, MAX_PIXELS_PER_UNIT);
+      camera.minPixelsPerWorldUnit || MIN_PIXELS_PER_UNIT, camera.maxPixelsPerWorldUnit || MAX_PIXELS_PER_UNIT);
   });
 }
 
@@ -237,9 +269,11 @@ export function snapToPixels(camera, pixelSize) {
   return [camera.targetX + dx, camera.targetY + dy, offsetX, offsetY];
 }
 
-export function clampTarget(camera, worldWidth, worldHeight) {
-  camera.targetX = clamp(camera.targetX, 0, worldWidth - 1);
-  camera.targetY = clamp(camera.targetY, 0, worldHeight - 1);
+/* Held inside the rectangle `width` by `height` whose corner is (x, y): the
+   whole map by default, or a city and the ground round it while it is walked. */
+export function clampTarget(camera, worldWidth, worldHeight, x = 0, y = 0) {
+  camera.targetX = clamp(camera.targetX, x, x + worldWidth - 1);
+  camera.targetY = clamp(camera.targetY, y, y + worldHeight - 1);
 }
 
 /* Pose a THREE.OrthographicCamera from this state. The frustum is sized in
@@ -252,17 +286,22 @@ export function clampTarget(camera, worldWidth, worldHeight) {
    and east has to turn into south CLOCKWISE for a map to read the right way
    round. No pose can undo a mirror, so the projection does it. gfx.js
    flips WebGL's front face to match, or culling would drop every front
-   face. */
-export function applyTo(camera, orthographic, width, height) {
+   face.
+
+   `heights` ({low, high}, world units over the target's ground plane)
+   bounds everything drawn; the camera's distance and depth are fitted to
+   it and to the view (depthOf). Anything outside it is clipped. */
+export function applyTo(camera, orthographic, width, height, heights = DEFAULT_HEIGHTS) {
   const halfWidth = width / (2 * camera.pixelsPerWorldUnit);
   const halfHeight = height / (2 * camera.pixelsPerWorldUnit);
   orthographic.left = halfWidth;
   orthographic.right = -halfWidth;
   orthographic.top = halfHeight;
   orthographic.bottom = -halfHeight;
-  orthographic.near = 1;
-  orthographic.far = DISTANCE * 2;
   const pitch = pitchOf(camera);
+  const { distance, far } = depthOf(halfHeight, pitch, heights);
+  orthographic.near = 1;
+  orthographic.far = far;
   const sinPitch = Math.sin(pitch);
   const cosPitch = Math.cos(pitch);
   const cosAzimuth = Math.cos(camera.azimuth);
@@ -274,9 +313,9 @@ export function applyTo(camera, orthographic, width, height) {
   // lookAt basis into NaNs.
   orthographic.up.set(-sinPitch * cosAzimuth, -sinPitch * sinAzimuth, cosPitch);
   orthographic.position.set(
-    camera.targetX + cosPitch * cosAzimuth * DISTANCE,
-    camera.targetY + cosPitch * sinAzimuth * DISTANCE,
-    sinPitch * DISTANCE,
+    camera.targetX + cosPitch * cosAzimuth * distance,
+    camera.targetY + cosPitch * sinAzimuth * distance,
+    sinPitch * distance,
   );
   orthographic.lookAt(camera.targetX, camera.targetY, 0);
   orthographic.updateProjectionMatrix();

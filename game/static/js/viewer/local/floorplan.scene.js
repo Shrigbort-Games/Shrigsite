@@ -19,23 +19,44 @@
 import * as THREE from "../../vendor/three/three.module.min.js";
 import { requestDraw } from "../core/frame.js";
 import { hereColor } from "./here.js";
-import { roofForRoom, roofMesh, wallTrim } from "./stack-dress.js";
-import { CROWD_SLOTS, addFigure, figureBuffers, figureVoxels } from "../people.js";
+import { CUT_REACH_GLSL, KNOWN_LIGHT, cutBackTexture, cutBacks, lookOf, surfaceMaterial } from "./floor-look.js";
+import { roofForRoom, roofMesh, wallTrim, windowPanes } from "./stack-dress.js";
+import { OUTLINE_COLOR as FIGURE_OUTLINE, addFigure, figureBuffers, figureExtent, figureVoxels } from "../people.js";
 
 // World units per cell: a room a few cells across lands about as big on
 // screen as a room cube does, so the shared camera's framing still fits.
-const CELL = 30;
-const WALL_HEIGHT = CELL * 0.225;
+export const CELL = 30;
+// A storey, in cells: the world map's (a storey 1.2 world cells, a plan
+// cell half a world cell: main.js PLAN_CELL_WORLD), so a building inside
+// stands as tall as it does outside (user, 2026-12-02). Where walls would
+// hide the player's room they are cut away (cutawayMaterial).
+const STOREY_CELLS = 2.4;
 export const BAR = CELL * 0.09;
+// A wall: a storey less the floor slab over it.
+const WALL_HEIGHT = CELL * STOREY_CELLS - BAR;
+// How thick a room's floor slab is in the flat views: a wall's thickness.
+const FLOOR_SLAB = BAR;
+// How high the line round the player's room stands off its floor (hereBand):
+// just enough to sit over the floor, not a kerb.
+const FLOOR_BORDER = 0.6;
+// That line: how wide, and the dark edge on its inner side.
+const HERE_BAND = CELL * 0.18;
+const HERE_EDGE = CELL * 0.04;
 // What pick() returns for the arrow out of the place: a click there leaves.
 export const EXIT_PICK = "exit";
-// A wall reads as a line, not a slab: its face is drawn this fraction of the
-// way from the floor's near-black to the wall's colour, so at an angle only
-// the bright bar along its top stands out.
-const WALL_FACE_SHADE = 0.25;
 const DOOR_LENGTH = CELL * 0.8;
 const MARKER_SIZE = CELL * 0.7;
 const HERE_MARKER_SIZE = CELL * 1.0;
+// In the flat views, how far under the player's floor the one below it
+// stands: one storey.
+const FLAT_STOREY = CELL * STOREY_CELLS;
+// The storeys under the player's, drawn from the place's model as the map
+// shows it outside (drawUnder): one flat dark blue, the stacked view's
+// family a step darker, no textures (user, 2026-12-07). Each face its
+// share of it: tops full, the sides facing along x and y a step and two
+// down, fixed to the compass so the form reads.
+const UNDER_COLOR = 0x2a6789;
+const UNDER_SHADE = { top: 1, x: 0.78, y: 0.62 };
 // The stacked view's height from one floor to the next, the same for
 // every story.
 const STORY = CELL * 4;
@@ -56,32 +77,57 @@ const KERB = STORY * 0.2;
 const STACK_DOOR = 0x7fc4e6;
 // Its trim (plinths, cornices, panels, merlons): a shade off the walls.
 const STACK_TRIM = 0x2a6789;
+// A window's pane in the stacked view (the floor plan's windows): dark glass.
+const STACK_PANE = 0x1d2630;
 
-// The room-graph view's palette (rooms.scene.js, from chat.css).
+// The room-graph view's palette (rooms.scene.js, from chat.css): the
+// stair tiles' dark, and the state colours of a room's wall-top line.
 const ROOM_FILL = 0x071413;
-// All teal. A visited room is filled a clear step up from an unvisited
-// one's near-black, so the two tell apart at a glance. The room you stand
-// in is filled dark instead: its near-white walls mark it, and its name
-// reads best on dark (a bright fill under bright walls and text glared).
-const VISITED_FILL = 0x154744;
-const CURRENT_FILL = 0x0a2422;
-const COLORS = { reachable: 0x7fe6ff, visited: 0x4f7a78, seen: 0x2a6361 };
-const DOOR_COLOR = 0xe8fffd;
-// A door to the outside -- the way in, and the way out -- in a teal no
+// The game's phosphor green (chat.css --ink-hi, --line), not teal (user,
+// 2026-12-02); reachable muted, as the bright one glared on the natural
+// floors and walls (floor-look.js).
+const COLORS = { reachable: 0x4fbf86, visited: 0x3b6b55, seen: 0x24443a };
+const DOOR_COLOR = 0xe2fff0;
+// A door to the outside -- the way in, and the way out -- in a green no
 // other door uses, with an arrow on the ground beyond it pointing out of
 // the building.
-const EXIT_COLOR = 0x45d0c8;
+const EXIT_COLOR = 0x5dffa6;
 const EXIT_ARROW = CELL * 0.45;
 const LOCKED_COLOR = 0xb35a4e;
+// A window in the flat views (the floor plan's windows, mapgen/local/windows.py):
+// a pale glass pane at mid height, standing out of the wall, shorter than a door.
+const WINDOW_COLOR = 0xa8e6ff;
+const WINDOW_LENGTH = CELL * 0.45;
 // The people in a room (docs/plans/plan-people-on-maps.md): little figures
-// all in the map's whitish cyan, three-quarters of a cell tall, standing just
-// south of the room's name point; at most CROWD_SLOTS of them, the rest a
-// "+N" beside them (room-labels.js).
-const CROWD_COLOR = "#d6fffb";
-const FIGURE_VOXEL = (CELL * 0.75) / 16;
-// How far, in cells, a room's people stand from its name's point when the
-// room allows (crowdSpotIn).
+// in their outfits, outlined dark, a bit over half a cell tall, scattered
+// about the room (scatterSpots); as many as fit, the rest a "+N" beside the
+// room's name (room-labels.js).
+const FIGURE_VOXEL = (CELL * 0.55) / 16;
+// How far apart, in cells, two figures in a room stand at the least.
+const FIGURE_SPACING = 0.7;
+// How far, in cells, a figure stands off the walls at the least.
+const FIGURE_WALL = 0.35;
+// How far, in cells, a room's people keep from where the player stands.
+const FIGURE_AVOID = 0.8;
+// The band round a room's name point, in cells either way, where people
+// stand only once the rest of the room is full, so the name has room.
+const NAME_BAND = [2.2, 0.55];
+// Half the ground a figure is given, in cells, for the names kept off it.
+const FIGURE_HALF = 0.2;
+// How far, in cells, the player in a room with no door drawn stands from
+// its name's point when the room allows (crowdSpotIn).
 const CROWD_CLEAR = 1.5;
+// How far into their room from the door they came by the player stands, in
+// cells (addYou).
+const YOU_INSIDE = 0.6;
+// The player's companions at their back, in cells (partySpots): each row
+// this far behind them, this far to either side; pushed at most this far
+// toward the room's middle to stand clear of its walls.
+const PARTY_BACK = 0.45;
+const PARTY_SIDE = 0.4;
+const PARTY_PUSH = 1.5;
+// How much further than CROWD_CLEAR a spot keeps from `avoid` (crowdSpotIn).
+const AVOID_EXTRA = 0.5;
 const POP_DURATION_MS = 380;
 // Which room's colour a shared wall shows: the higher rank's (addSpace).
 const WALL_RANK = { seen: 0, visited: 1, reachable: 2, current: 3 };
@@ -106,20 +152,82 @@ function wallDistance(loops, x, y) {
 /* Where a room's people stand, in cells: the roomiest spot clear of its
    name -- of points a quarter-cell apart inside the room, the one furthest
    from any wall among those at least CROWD_CLEAR cells from the name's point
-   (or, in a room too small for that, the furthest from the name). */
-function crowdSpotIn(loops, label) {
+   (or, in a room too small for that, the furthest from the name). `avoid`
+   (where the player stands) is kept clear of the same way. */
+function crowdSpotIn(loops, label, avoid = null) {
   const xs = loops.flat().map((p) => p[0]), ys = loops.flat().map((p) => p[1]);
   let best = null;
   for (let x = Math.min(...xs) + 0.25; x < Math.max(...xs); x += 0.25) {
     for (let y = Math.min(...ys) + 0.25; y < Math.max(...ys); y += 0.25) {
       if (!insideLoops(loops, x, y)) continue;
-      const fromName = Math.hypot(x - label[0], y - label[1]);
+      const fromName = Math.min(Math.hypot(x - label[0], y - label[1]),
+        avoid ? Math.hypot(x - avoid[0], y - avoid[1]) - AVOID_EXTRA : Infinity);
       const room = Math.min(wallDistance(loops, x, y), 1.2);
       const score = fromName >= CROWD_CLEAR ? 10 + room : fromName;
       if (!best || score > best.score) best = { x, y, score };
     }
   }
   return best ? [best.x, best.y] : [label[0], label[1] + 0.75];
+}
+
+/* Every spot in a room a figure can stand, in cells, in the order they fill:
+   points a quarter-cell apart, FIGURE_WALL off the walls, shuffled by a
+   seed from the room's uid (so the same room scatters the same way every
+   time and a newcomer never moves the others), each kept FIGURE_SPACING from
+   those before it. Spots near the name's point (NAME_BAND) come last; none
+   within FIGURE_AVOID of `avoid` (where the player stands). */
+function scatterSpots(loops, label, uid, avoid = null) {
+  const xs = loops.flat().map((p) => p[0]), ys = loops.flat().map((p) => p[1]);
+  const open = [], byName = [];
+  for (let x = Math.min(...xs) + 0.25; x < Math.max(...xs); x += 0.25) {
+    for (let y = Math.min(...ys) + 0.25; y < Math.max(...ys); y += 0.25) {
+      if (!insideLoops(loops, x, y) || wallDistance(loops, x, y) < FIGURE_WALL) continue;
+      if (avoid && Math.hypot(x - avoid[0], y - avoid[1]) < FIGURE_AVOID) continue;
+      const nearName = Math.abs(x - label[0]) < NAME_BAND[0] && Math.abs(y - label[1]) < NAME_BAND[1];
+      (nearName ? byName : open).push([x, y]);
+    }
+  }
+  const rand = seeded(`crowd|${uid}`);
+  const shuffle = (list) => {
+    for (let i = list.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rand() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  };
+  const spots = [];
+  for (const [x, y] of [...shuffle(open), ...shuffle(byName)]) {
+    if (spots.every(([sx, sy]) => Math.hypot(x - sx, y - sy) >= FIGURE_SPACING)) spots.push([x, y]);
+  }
+  return spots;
+}
+
+/* Where the player's companions stand (people_map `follows`), in cells: in
+   a party at the player's back, `at` facing `turn` (addFigure's: 0 faces
+   -y) -- the first behind and to their left, the next behind and to their
+   right, then a row further back -- each pushed further into the room until
+   it stands clear of the walls (the player is just in from a door) and of
+   the others. `count` spots, the last ones beside the player if nothing
+   clear is left. */
+export function partySpots(loops, at, turn, count) {
+  const ahead = [Math.sin(turn), -Math.cos(turn)];
+  const right = [Math.cos(turn), Math.sin(turn)];
+  const spots = [];
+  for (let slot = 0; slot < count; slot += 1) {
+    const back = PARTY_BACK * (1 + Math.floor(slot / 2));
+    const side = PARTY_SIDE * (slot % 2 === 0 ? -1 : 1);
+    let found = null;
+    for (let forward = 0; forward <= PARTY_PUSH && !found; forward += 0.1) {
+      const along = forward - back;
+      const x = at[0] + ahead[0] * along + right[0] * side;
+      const y = at[1] + ahead[1] * along + right[1] * side;
+      if (!insideLoops(loops, x, y) || wallDistance(loops, x, y) < FIGURE_WALL) continue;
+      if (spots.some(([sx, sy]) => Math.hypot(x - sx, y - sy) < PARTY_SIDE)) continue;
+      found = [x, y];
+    }
+    spots.push(found || [at[0] + right[0] * side * (1 + slot), at[1] + right[1] * side * (1 + slot)]);
+  }
+  return spots;
 }
 
 /* Even-odd point-in-polygon over a room's outline loops, in cells. */
@@ -284,74 +392,151 @@ function flat(color) {
   return new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
 }
 
-/* A wall face's colour: WALL_FACE_SHADE of the way from the empty room's
-   near-black to the wall's own. */
-function faceColor(color) {
-  return new THREE.Color(ROOM_FILL).lerp(new THREE.Color(color), WALL_FACE_SHADE).getHex();
+/* The cutaway (user, 2026-12-01): in the flat views a wall or door that
+   stands between the camera and the player's room is not drawn inside a
+   circle round the room, whichever way the map is turned. Shared by every
+   cut material; render() aims it, a radius of 0 turns it off.
+
+   uCutFocus is the room's middle on the floor: the circle is centred on
+   where that lands on screen, uCutRadius wide in world units (the camera is
+   orthographic, so view-space x/y are the screen's, unscaled). Only what
+   stands in front of the room's back walls is cut: further toward the camera
+   than where the room ends at the back on its own sightline (uCutBack,
+   floor-look.js cutBacks), along the ground, by more than uCutEdge -- so
+   everything between the camera and the back of the room opens up, its own
+   nearer walls too, and both its back walls stay however the map is turned. That
+   distance is measured along the camera's ground direction unnormalised, so
+   it shrinks as the camera tips toward straight down and the walls come
+   back, and at a bird's eye nothing is cut. Decided by ground position
+   alone, never by depth: a depth test sliced near walls and doors on a
+   slant and left slivers of them standing. */
+const cutaway = {
+  uCutFocus: { value: new THREE.Vector3() },
+  // Where the room ends at the back on each sightline, for each direction
+  // (floor-look.js cutBacks): the cut reaches back to there.
+  uCutBack: { value: cutBackTexture() },
+  uCutRadius: { value: 0 },
+  uCutEdge: { value: 0 },
+};
+
+function cutawayMaterial(color) {
+  const material = flat(color);
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, cutaway);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>
+uniform vec3 uCutFocus;
+${CUT_REACH_GLSL}
+varying vec2 vCutScreen;
+varying float vCutSide;`)
+      .replace("#include <project_vertex>", `#include <project_vertex>
+vCutScreen = mvPosition.xy - (viewMatrix * vec4(uCutFocus, 1.0)).xy;
+vec2 cutToCamera = vec2(viewMatrix[0][2], viewMatrix[1][2]);
+// From the room's back edge on its sightline, not its middle (cutSide).
+vCutSide = cutSide((modelMatrix * vec4(transformed, 1.0)).xy - uCutFocus.xy, cutToCamera);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+uniform float uCutRadius;
+uniform float uCutEdge;
+varying vec2 vCutScreen;
+varying float vCutSide;`)
+      .replace("void main() {", `void main() {
+  if (vCutSide > uCutEdge && length(vCutScreen) < uCutRadius) discard;`);
+  };
+  material.customProgramCacheKey = () => "floorplan-cutaway";
+  return material;
 }
+
+// How near the player's room's outline, in cells, a wall must run to be
+// counted as its (onHere).
+const ON_HERE = 0.08;
+// How far past the room's corners the cutaway's circle reaches, in cells:
+// enough to open the walls of the rooms in front of it too (user,
+// 2026-12-02: the cut was "oversmall").
+const CUT_MARGIN = 1.5;
+// How far toward the camera of the room's far side, along the ground, a
+// wall must stand to be cut (cutaway's uCutEdge), in cells: the room's own
+// back walls, on that side, stay.
+const CUT_EDGE = 0.4;
 
 const hex = (color) => `#${color.toString(16).padStart(6, "0")}`;
 
-/* A stairwell's tile (addStairIcon): a small rounded block in `color` with
-   a dark up arrow, a down arrow, or both, one above the other. `hot` is
-   what is under the pointer: "up" or "down" on a two-way tile lights that
-   half near white and dims the other, so which way a click takes is plain
-   before it is made; "all" lights the whole tile. Drawn once per kind and
-   kept: a handful of textures for the whole map. */
+/* A stairwell's tile (addStairIcon), drawn like the map's POI tags
+   (.poi-tag, .wayside-mark in game.css) and the rest of the interface:
+   pixel art in flat colour. A solid black chip on a STAIR_GRID-pixel grid,
+   a one-pixel border in `color` with its corner pixels cut, and a pixel
+   chevron in the same colour -- up, down, or both, one above the other with
+   a one-pixel rule between. Sampled nearest, so each grid pixel stays a
+   hard-edged block however large the tile is drawn.
+   `hot` is what is under the pointer: "up" or "down" on a two-way tile
+   lights that chevron near white and darkens the other, so which way a
+   click takes is plain before it is made; "all" lights border and chevron
+   alike. Drawn once per kind and kept: a handful of textures for the map. */
+const STAIR_GRID = 21;
+// "X" a pixel of the chevron, "." none; written pointing up.
+const CHEVRON_BIG = [
+  "....X....",
+  "...XXX...",
+  "..XX.XX..",
+  ".XX...XX.",
+  "XX.....XX",
+];
+const CHEVRON_SMALL = [
+  "...X...",
+  "..XXX..",
+  ".XX.XX.",
+  "XX...XX",
+];
 const stairTextures = new Map();
 function stairTexture(up, down, color, hot = null) {
   const key = `${up}|${down}|${color}|${hot}`;
   if (stairTextures.has(key)) return stairTextures.get(key);
-  const size = 128;
+  const size = STAIR_GRID;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d");
-  const inset = 6;
   const both = up && down;
-  const tile = (x, y, w, h, fill, radius = 18) => {
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, radius);
-    ctx.fill();
-  };
-  const span = size - 2 * inset;
-  tile(inset, inset, span, span, hex(color));
-  if (hot === "all") {
-    tile(inset, inset, span, span, hex(DOOR_COLOR));
-  } else if (hot) {
-    // Each way its own button: a lit half under the pointer, a dimmed one
-    // beside it.
-    const halfSpan = span / 2;
-    const lit = hot === "up" ? inset : inset + halfSpan;
-    const other = hot === "up" ? inset + halfSpan : inset;
-    tile(inset, lit, span, halfSpan, hex(DOOR_COLOR));
-    ctx.globalAlpha = 0.45;
-    tile(inset, other, span, halfSpan, hex(ROOM_FILL));
-    ctx.globalAlpha = 1;
+  const line = hex(color);
+  const lit = hex(DOOR_COLOR);
+  const dim = hex(COLORS.seen);
+  // The chip fills all but a one-pixel margin; its border is the outer ring
+  // of that, less the four corner pixels.
+  const lo = 1;
+  const hi = size - 2;
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(lo + 1, lo + 1, hi - lo - 1, hi - lo - 1);
+  ctx.fillStyle = hot === "all" ? lit : line;
+  ctx.fillRect(lo + 1, lo, hi - lo - 1, 1);
+  ctx.fillRect(lo + 1, hi, hi - lo - 1, 1);
+  ctx.fillRect(lo, lo + 1, 1, hi - lo - 1);
+  ctx.fillRect(hi, lo + 1, 1, hi - lo - 1);
+  const mid = (size - 1) / 2;
+  if (both) {
+    ctx.fillStyle = dim;
+    ctx.fillRect(mid - 3, mid, 7, 1);
   }
-  ctx.fillStyle = hex(ROOM_FILL);
-  // A dark seam between the two ways of a two-way tile.
-  if (both) ctx.fillRect(inset + 8, size / 2 - 2, span - 16, 4);
-  // One arrow fills the tile; two share it, up above down. The hovered one
-  // is drawn a size larger.
-  const arrow = (cy, half, pointsUp) => {
-    const tip = pointsUp ? cy - half : cy + half;
-    const base = pointsUp ? cy + half : cy - half;
-    ctx.beginPath();
-    ctx.moveTo(size / 2, tip);
-    ctx.lineTo(size / 2 + half * 1.35, base);
-    ctx.lineTo(size / 2 - half * 1.35, base);
-    ctx.closePath();
-    ctx.fill();
+  const chevron = (rows, top, pointsUp, which) => {
+    const isLit = hot === "all" || hot === which;
+    ctx.fillStyle = isLit ? lit : hot ? dim : line;
+    const left = mid - (rows[0].length - 1) / 2;
+    rows.forEach((row, i) => {
+      const y = top + (pointsUp ? i : rows.length - 1 - i);
+      for (let x = 0; x < row.length; x += 1) {
+        if (row[x] === "X") ctx.fillRect(left + x, y, 1, 1);
+      }
+    });
   };
   if (both) {
-    arrow(size * 0.28, size * (hot === "up" ? 0.16 : 0.135), true);
-    arrow(size * 0.72, size * (hot === "down" ? 0.16 : 0.135), false);
+    chevron(CHEVRON_SMALL, 4, true, "up");
+    chevron(CHEVRON_SMALL, 13, false, "down");
   } else {
-    arrow(size / 2, size * (hot ? 0.3 : 0.27), up);
+    chevron(CHEVRON_BIG, 8, up, up ? "up" : "down");
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
   stairTextures.set(key, texture);
   return texture;
 }
@@ -376,6 +561,48 @@ function shapeOf(loops) {
   const shape = new THREE.Shape(toPoints(sorted[0]));
   for (const hole of sorted.slice(1)) shape.holes.push(new THREE.Path(toPoints(hole)));
   return shape;
+}
+
+/* The faces of a model's voxels under z `cut` that nothing kept covers,
+   in voxel units (a voxel spans x..x+1), coloured by UNDER_SHADE; and a
+   lid at `cut` over every column the model goes on up through, as the
+   model lists only the voxels on its outside and the cut opens it. */
+function underGeometry(voxels, cut) {
+  const key = (x, y, z) => `${x},${y},${z}`;
+  const kept = voxels.filter((v) => !v.ground && v.z < cut);
+  const solid = new Set(kept.map((v) => key(v.x, v.y, v.z)));
+  const positions = [];
+  const colors = [];
+  const base = new THREE.Color(UNDER_COLOR);
+  const quad = (corners, shade) => {
+    const [a, b, c, d] = corners;
+    for (const p of [a, b, c, a, c, d]) positions.push(...p);
+    for (let i = 0; i < 6; i += 1) colors.push(base.r * shade, base.g * shade, base.b * shade);
+  };
+  for (const { x, y, z } of kept) {
+    if (!solid.has(key(x, y, z + 1))) {
+      quad([[x, y, z + 1], [x + 1, y, z + 1], [x + 1, y + 1, z + 1], [x, y + 1, z + 1]], UNDER_SHADE.top);
+    }
+    if (!solid.has(key(x + 1, y, z))) {
+      quad([[x + 1, y, z], [x + 1, y + 1, z], [x + 1, y + 1, z + 1], [x + 1, y, z + 1]], UNDER_SHADE.x);
+    }
+    if (!solid.has(key(x - 1, y, z))) quad([[x, y + 1, z], [x, y, z], [x, y, z + 1], [x, y + 1, z + 1]], UNDER_SHADE.x);
+    if (!solid.has(key(x, y + 1, z))) {
+      quad([[x + 1, y + 1, z], [x, y + 1, z], [x, y + 1, z + 1], [x + 1, y + 1, z + 1]], UNDER_SHADE.y);
+    }
+    if (!solid.has(key(x, y - 1, z))) quad([[x, y, z], [x + 1, y, z], [x + 1, y, z + 1], [x, y, z + 1]], UNDER_SHADE.y);
+  }
+  const lidded = new Set();
+  for (const { x, y, z, ground } of voxels) {
+    const column = `${x},${y}`;
+    if (ground || z < cut || lidded.has(column) || solid.has(key(x, y, cut - 1))) continue;
+    lidded.add(column);
+    quad([[x, y, cut], [x + 1, y, cut], [x + 1, y + 1, cut], [x, y + 1, cut]], UNDER_SHADE.top);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  return geometry;
 }
 
 /* Whether a plan point lies inside the outline loops (even-odd, so a hole
@@ -410,12 +637,19 @@ export function createFloorplanScene() {
 
   let plan = null;
   let data = null;
+  // The place's model as the map draws it outside (markers.js), or null.
+  let outside = null;
+  // The storeys under the player's built from it, kept while the model and
+  // the floor cut at stay the same: [model, cut, geometry].
+  let underKept = null;
   let pickables = [];
   let fighting = false;
   // The current room's wall material, recoloured in place when a fight
   // starts or ends rather than rebuilding the floor.
   let hereMaterial = null;
-  let hereFaceMaterial = null;
+  let hereBorderMaterial = null;
+  // The dark edge of the line round the player's room (hereBand).
+  let hereEdgeMaterial = null;
   // The rooms drawn on this floor, for their names (labels()).
   let shownSpaces = [];
   // The people in the place (setPeople), their figures, and each room's
@@ -423,9 +657,18 @@ export function createFloorplanScene() {
   let people = [];
   let crowdMesh = null;
   let crowds = new Map();
+  // Each figure drawn, {person, box} with the box in the group's own frame,
+  // for the name tooltip over it (personAt).
+  let figureSpots = [];
   const crowdSpots = new Map();
   // Where the doors on this floor stand on their walls (doorOnWall).
   let doorSpots = [];
+  // The room the player was in before this one (render), or null.
+  let cameFrom = null;
+  // The player's room's outline on the floor being drawn, in cells (onHere),
+  // and the cut wall-top lines of the rooms that share its walls.
+  let hereLoops = null;
+  const hereCaps = new Map();
   const wallsByUid = new Map();
   const popStarts = new Map();
   // The group the floor being drawn goes into, and whether its rooms can be
@@ -434,22 +677,27 @@ export function createFloorplanScene() {
   let target = group;
   let pickable = true;
   let stacked = false;
+  // How far above the ground the player's floor stands, in world units of
+  // this scene (render).
+  let lift = 0;
 
   function clear() {
     for (const child of [...group.children]) {
       group.remove(child);
       child.traverse((node) => {
-        if (node.geometry && node.geometry !== barGeometry) node.geometry.dispose();
+        if (node.geometry && node.geometry !== barGeometry && !node.geometry.userData.kept) node.geometry.dispose();
         if (node.material) [].concat(node.material).forEach((m) => m.dispose());
       });
     }
     pickables = [];
     wallsByUid.clear();
     hereMaterial = null;
-    hereFaceMaterial = null;
+    hereBorderMaterial = null;
+    hereEdgeMaterial = null;
     shownSpaces = [];
     crowdMesh = null;
     crowds = new Map();
+    figureSpots = [];
   }
 
   /* The people in each room shown on the player's floor, as figures (none
@@ -457,73 +705,198 @@ export function createFloorplanScene() {
   function drawPeople() {
     if (crowdMesh) {
       group.remove(crowdMesh);
-      crowdMesh.geometry.dispose();
-      crowdMesh.material.dispose();
+      for (const mesh of crowdMesh.children) { mesh.geometry.dispose(); mesh.material.dispose(); }
       crowdMesh = null;
     }
     crowds = new Map();
+    figureSpots = [];
     if (!plan || !data || stacked || !people.length) return;
     const byRoom = new Map();
+    const out = figureBuffers();
+    const you = people.find((person) => person.player);
+    const yours = you ? yourSpot() : null;
+    // The player (main.js) stands apart from the room's crowd (addYou), and
+    // their companions in a party at their back (addParty).
+    const party = [];
     for (const person of people) {
+      if (person.player) continue;
+      if (yours && person.room === yours.room && Number.isInteger(person.follows) && !person.down) {
+        party.push(person);
+        continue;
+      }
       if (!byRoom.has(person.room)) byRoom.set(person.room, []);
       byRoom.get(person.room).push(person);
     }
-    const out = figureBuffers();
     for (const space of shownSpaces) {
       const here = byRoom.get(space.uid);
       if (!here?.length || space.kind === "stair") continue;
-      const shown = here.slice(0, CROWD_SLOTS.length);
-      const [ax, ay] = crowdSpot(space);
+      const spots = figureSpotsIn(space, space.uid === yours?.room ? yours.at : null);
+      const shown = here.slice(0, spots.length);
+      let tallest = 16;
       shown.forEach((person, i) => {
-        const [ox, oy] = CROWD_SLOTS[i];
-        addFigure(out, figureVoxels(null, { one: CROWD_COLOR, down: person.down }),
-          { x: (ax + ox) * CELL, y: (ay + oy) * CELL, z: 0.5, size: FIGURE_VOXEL, bake: true });
+        const [sx, sy] = spots[i];
+        const voxels = figureVoxels(person.outfit, {
+          uid: person.uid, hostile: person.hostile, down: person.down, bones: person.bones, creature: person.creature,
+        });
+        const x = sx * CELL, y = sy * CELL;
+        addFigure(out, voxels,
+          { x, y, z: 0.5, size: FIGURE_VOXEL, bake: true, turn: towardDoor(space.uid, sx, sy) });
+        // The figure's own size (a person 8 by 4 and 16 tall standing; an
+        // ogre or a spider bigger), centred as addFigure centres it; turned,
+        // its wider side either way.
+        const size = figureExtent(voxels);
+        tallest = Math.max(tallest, size.h);
+        const hx = (Math.max(size.w, size.d) / 2) * FIGURE_VOXEL, hy = hx;
+        figureSpots.push({ person, box: new THREE.Box3(
+          new THREE.Vector3(x - hx, y - hy, 0.5),
+          new THREE.Vector3(x + hx, y + hy, 0.5 + size.h * FIGURE_VOXEL)) });
       });
-      const used = CROWD_SLOTS.slice(0, shown.length);
-      const half = 0.3;
       crowds.set(space.uid, {
-        box: [(ax + Math.min(...used.map((s) => s[0])) - half) * CELL, (ay - half) * CELL,
-              (ax + Math.max(...used.map((s) => s[0])) + half) * CELL, (ay + Math.max(...used.map((s) => s[1])) + half) * CELL],
-        height: FIGURE_VOXEL * 16,
+        boxes: spots.slice(0, shown.length).map(([sx, sy]) =>
+          [(sx - FIGURE_HALF) * CELL, (sy - FIGURE_HALF) * CELL, (sx + FIGURE_HALF) * CELL, (sy + FIGURE_HALF) * CELL]),
+        height: FIGURE_VOXEL * tallest,
         more: here.length - shown.length,
       });
     }
+    if (yours) addYou(out, you, yours);
+    if (yours && party.length) addParty(out, party, yours);
     if (!out.positions.length) return;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(out.positions, 3));
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(out.colors, 3));
-    crowdMesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    // Their dark outline (people.js), so a figure in plain cloth reads on a
+    // pale floor, as the city's people do.
+    const shell = new THREE.BufferGeometry();
+    shell.setAttribute("position", new THREE.Float32BufferAttribute(out.outline, 3));
+    crowdMesh = new THREE.Group();
+    crowdMesh.add(
+      new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })),
+      new THREE.Mesh(shell, new THREE.MeshBasicMaterial({ color: FIGURE_OUTLINE, side: THREE.BackSide })));
     group.add(crowdMesh);
   }
 
-  /* The people in the place, by room (game/people_map.py). */
+  /* The player's figure, YOU_INSIDE cells into their room from the door
+     they came in by (the one shared with the room they were in before,
+     cameFrom), else its way outside, else any of its doors; facing into the
+     room. A room with no door drawn: where its crowd would stand. */
+  function yourSpot() {
+    const uid = data.current_room.uid;
+    const space = shownSpaces.find((s) => s.uid === uid);
+    if (!space) return null;
+    const mine = doorSpots.filter((door) => door.rooms.includes(uid));
+    const door = mine.find((d) => cameFrom && d.rooms.includes(cameFrom))
+      || mine.find((d) => d.rooms.some((room) => !room)) || mine[0];
+    let at = crowdSpot(space), turn = 0;
+    if (door) {
+      // Off the wall the door runs along, to whichever side is the room.
+      const nx = -Math.sin(door.angle), ny = Math.cos(door.angle);
+      const [px, py] = door.point;
+      const side = insideLoops(outlineOf(space), px + nx * YOU_INSIDE, py + ny * YOU_INSIDE) ? 1 : -1;
+      at = [px + side * nx * YOU_INSIDE, py + side * ny * YOU_INSIDE];
+      turn = Math.atan2(side * nx, -side * ny);
+    }
+    return { room: uid, at, turn };
+  }
+
+  /* The player's figure where yourSpot puts it. */
+  function addYou(out, you, { at, turn }) {
+    const voxels = figureVoxels(you.outfit, { uid: you.uid, down: you.down });
+    const x = at[0] * CELL, y = at[1] * CELL;
+    addFigure(out, voxels, { x, y, z: 0.5, size: FIGURE_VOXEL, bake: true, turn });
+    const size = figureExtent(voxels);
+    const half = (Math.max(size.w, size.d) / 2) * FIGURE_VOXEL;
+    figureSpots.push({ person: you, box: new THREE.Box3(
+      new THREE.Vector3(x - half, y - half, 0.5), new THREE.Vector3(x + half, y + half, 0.5 + size.h * FIGURE_VOXEL)) });
+  }
+
+  /* The player's companions where partySpots puts them, in the order they
+     joined, facing the way the player faces. */
+  function addParty(out, party, { room, at, turn }) {
+    const space = shownSpaces.find((s) => s.uid === room);
+    if (!space) return;
+    const spots = partySpots(outlineOf(space), at, turn, party.length);
+    [...party].sort((a, b) => a.follows - b.follows).forEach((person, i) => {
+      const voxels = figureVoxels(person.outfit, {
+        uid: person.uid, hostile: person.hostile, down: person.down, bones: person.bones, creature: person.creature,
+      });
+      const x = spots[i][0] * CELL, y = spots[i][1] * CELL;
+      addFigure(out, voxels, { x, y, z: 0.5, size: FIGURE_VOXEL, bake: true, turn });
+      const size = figureExtent(voxels);
+      const half = (Math.max(size.w, size.d) / 2) * FIGURE_VOXEL;
+      figureSpots.push({ person, box: new THREE.Box3(
+        new THREE.Vector3(x - half, y - half, 0.5), new THREE.Vector3(x + half, y + half, 0.5 + size.h * FIGURE_VOXEL)) });
+    });
+  }
+
+  /* The turn (addFigure's: 0 faces -y) that faces a figure at (x, y), in
+     cells, toward the nearest door of room `uid` on this floor (doorSpots);
+     0 in a room with none drawn. */
+  function towardDoor(uid, x, y) {
+    let best = null, bestDistance = Infinity;
+    for (const { point, rooms } of doorSpots) {
+      if (!rooms.includes(uid)) continue;
+      const distance = Math.hypot(point[0] - x, point[1] - y);
+      if (distance < bestDistance) { best = point; bestDistance = distance; }
+    }
+    return best && bestDistance > 1e-6 ? Math.atan2(best[0] - x, y - best[1]) : 0;
+  }
+
+  /* The people in the place, by room (game/people_map.py), the player
+     among them (main.js). */
   function setPeople(list) {
     people = list || [];
     drawPeople();
   }
 
-  function bar(from, to, height, material, z = 0, thickness = BAR) {
+  /* A box along from-to; `past` runs it on beyond each end by half its
+     thickness, so bars meeting at a corner close it. */
+  function bar(from, to, height, material, z = 0, thickness = BAR, past = true) {
     const dx = (to[0] - from[0]) * CELL;
     const dy = (to[1] - from[1]) * CELL;
     const length = Math.hypot(dx, dy);
     if (length < 1e-3) return null;
     const mesh = new THREE.Mesh(barGeometry, material);
-    mesh.scale.set(length + thickness, thickness, height);
+    mesh.scale.set(length + (past ? thickness : 0), thickness, height);
     mesh.position.set(((from[0] + to[0]) / 2) * CELL, ((from[1] + to[1]) / 2) * CELL, z + height / 2);
     mesh.rotation.z = Math.atan2(dy, dx);
     return mesh;
   }
 
-  /* Where this room's people stand (crowdSpotIn), worked out once per room. */
-  function crowdSpot(space) {
-    if (!crowdSpots.has(space.uid)) crowdSpots.set(space.uid, crowdSpotIn(outlineOf(space), space.label));
-    return crowdSpots.get(space.uid);
+  /* Where this room's people stand (scatterSpots), worked out once per room
+     and player spot. */
+  function figureSpotsIn(space, avoid = null) {
+    const key = `scatter|${space.uid}|${avoid ? avoid.join(",") : ""}`;
+    if (!crowdSpots.has(key)) crowdSpots.set(key, scatterSpots(outlineOf(space), space.label, space.uid, avoid));
+    return crowdSpots.get(key);
+  }
+
+  /* The roomiest spot clear of the room's name (crowdSpotIn): where the
+     player stands in a room with no door drawn. */
+  function crowdSpot(space, avoid = null) {
+    const key = avoid ? `${space.uid}|${avoid.join(",")}` : space.uid;
+    if (!crowdSpots.has(key)) crowdSpots.set(key, crowdSpotIn(outlineOf(space), space.label, avoid));
+    return crowdSpots.get(key);
   }
 
   function outlineOf(space) {
     // A cave's room is drawn as its share of the rock, not its square cells.
     const fills = plan.rock?.[space.floor]?.fills?.[space.uid];
     return fills && fills.length ? fills : space.outline;
+  }
+
+  /* Whether the wall from a to b runs along the player's room's outline
+     (hereLoops): its ends and middle all on it. */
+  function onHere(a, b) {
+    if (!hereLoops) return false;
+    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    return [a, mid, b].every(([x, y]) => wallDistance(hereLoops, x, y) < ON_HERE);
+  }
+
+  /* The line along the top of another room's wall where it is the player's
+     room's wall too: cut with it. One material per colour per floor. */
+  function hereCutCap(color) {
+    if (!hereCaps.has(color)) hereCaps.set(color, cutawayMaterial(color));
+    return hereCaps.get(color);
   }
 
   function addSpace(space, state, coveredAbove) {
@@ -535,22 +908,58 @@ export function createFloorplanScene() {
     // the player knows of each room.
     // Open ground has no walls, ceiling or roof of its own: only the
     // place's edge is walled, where nothing of this floor is beyond it.
-    const open = stacked && Boolean(space.outdoor);
-    const fillColor = open ? STACK_GROUND : stacked ? STACK_FLOOR
-      : state === "current" ? CURRENT_FILL : room?.visited ? VISITED_FILL : ROOM_FILL;
-    const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), flat(fillColor));
+    // An outdoor place's area that is a building (its `roof`, Room.roof) is
+    // walled and roofed like any room.
+    const open = stacked && Boolean(space.outdoor) && !space.roof;
+    const fillColor = open ? STACK_GROUND : STACK_FLOOR;
+    const color = state === "current" ? hereColor(fighting)
+      : room?.locked ? LOCKED_COLOR : COLORS[state];
+    const walls = new THREE.Group();
+    // Only the player's room is cut away (user, 2026-12-02): its own walls,
+    // and any other room's wall that runs along its outline (onHere) --
+    // two rooms each draw the wall they share.
+    const mine = state === "current";
+    const material = mine ? cutawayMaterial(color) : flat(color);
+    // In the flat views a room is drawn in what it is made of (floor-look.js):
+    // its floor and walls in their material's blocks, lit as the world is,
+    // dim if only seen; its state shows in the bright line along its walls'
+    // tops and on the floor under them. Stacked, one colour for the building.
+    const cave = Boolean(plan.rock?.[space.floor]?.fills?.[space.uid]?.length);
+    const look = stacked ? null : lookOf(space, room, cave, data.poi_archetype);
+    const known = KNOWN_LIGHT[state] ?? 1;
+    const faceMaterial = stacked ? flat(STACK_WALL)
+      : surfaceMaterial(look.wall, look, { cell: CELL, known, cut: mine ? cutaway : null });
+    // This room's wall where it is the player's room's too: cut with it.
+    let sharedMaterial = null;
+    const faceFor = (a, b) => {
+      if (stacked || mine || !onHere(a, b)) return faceMaterial;
+      sharedMaterial ||= surfaceMaterial(look.wall, look, { cell: CELL, known, cut: cutaway });
+      return sharedMaterial;
+    };
+    // In the flat views the floor is a slab as thick as a wall, its top at
+    // z = 0 and its edges its material a shade darker, so a room reads as a
+    // solid piece (user, 2026-12-01). Never cut away: it hides nothing.
+    // Stacked, a flat sheet as before.
+    const slabMaterial = stacked ? null
+      : surfaceMaterial(look.floor, look, { cell: CELL, known, shade: 0.7 });
+    // The line round the player's room on its floor (hereBand), never cut:
+    // where the cutaway takes a wall away, the room's edge still shows.
+    const borderMaterial = stacked || state !== "current" ? null : flat(color);
+    if (state === "current" && !stacked) {
+      hereMaterial = material;
+      hereBorderMaterial = borderMaterial;
+    }
+    const fill = stacked
+      ? new THREE.Mesh(new THREE.ShapeGeometry(shape), flat(fillColor))
+      : new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: FLOOR_SLAB, bevelEnabled: false }),
+        [surfaceMaterial(look.floor, look, { cell: CELL, known }), slabMaterial]);
+    if (!stacked) fill.position.z = -FLOOR_SLAB;
     fill.userData.roomUid = space.uid;
     fill.userData.reachable = state === "reachable";
     // Stacked, a cave room's floor is under its rock: still clickable, not drawn.
     if (stacked && plan.rock?.[space.floor]?.fills?.[space.uid]?.length) fill.visible = false;
     target.add(fill);
     if (pickable) pickables.push(fill);
-    const color = state === "current" ? hereColor(fighting)
-      : room?.locked ? LOCKED_COLOR : COLORS[state];
-    const walls = new THREE.Group();
-    const material = flat(color);
-    const faceMaterial = flat(stacked ? STACK_WALL : faceColor(color));
-    if (state === "current" && !stacked) { hereMaterial = material; hereFaceMaterial = faceMaterial; }
     // Stacked, a cave room has no walls: its floor's rock mass covers it
     // (caveMass, drawn once per floor by drawFloor).
     if (stacked && plan.rock?.[space.floor]?.fills?.[space.uid]?.length) return;
@@ -569,7 +978,7 @@ export function createFloorplanScene() {
       // ground a room's lid is the ground over it, never a pitched roof.
       if (!hasAbove(space) && !belowGround(space)) {
         const loop = biggestLoop(loops).map(([x, y]) => [x * CELL, y * CELL]);
-        const top = roofMesh(loop, roofForRoom(plan.roof, loop), ROOF_COLOR);
+        const top = roofMesh(loop, roofForRoom(space.roof || plan.roof, loop), ROOF_COLOR);
         if (top) { top.position.z = STORY; target.add(top); }
       }
     }
@@ -602,16 +1011,99 @@ export function createFloorplanScene() {
               if (block) walls.add(block);
               continue;
             }
-            const face = bar(a, b, height - BAR, faceMaterial, 0, thickness);
-            const top = bar(a, b, BAR * 1.1, material, height - BAR, thickness * 1.1);
+            // Down to the floor slab's underside, so the two are flush.
+            const face = bar(a, b, height - BAR + FLOOR_SLAB, faceFor(a, b), -FLOOR_SLAB, thickness);
             if (face) walls.add(face);
+            // The player's room is marked by the line round its floor alone
+            // (hereBand): a second line along its wall tops read as a
+            // tangle of red where walls met at doors.
+            if (state === "current") continue;
+            // The line along the top, the room's state colour: no further
+            // than the wall itself, or at a door its ends crossed the door
+            // and the next room's line in a cross.
+            const top = bar(a, b, BAR * 1.1, onHere(a, b) ? (hereCutCap(color)) : material, height - BAR,
+              thickness * 1.1, false);
             if (top) walls.add(top);
           }
         }
       }
     }
+    if (state === "current" && !stacked) hereBand(space, loops, thickness, borderMaterial);
     target.add(walls);
     wallsByUid.set(space.uid, walls);
+  }
+
+  /* The room the player stands in is drawn round on its floor, as the city
+     draws the street under their feet: one unbroken strip just inside its
+     walls (`wall` thick), following every bend and curve of its outline,
+     open where its doors are, in the here colour (red in a fight:
+     `material`), with a dark edge on its inner side so it stands off any
+     floor. Each loop is offset inward at its corners by the mitre (capped,
+     so a sharp corner does not spike). */
+  function hereBand(space, loops, wall, material) {
+    const near = wall / 2 / CELL;
+    const mid = near + HERE_BAND / CELL;
+    const far = mid + HERE_EDGE / CELL;
+    const cut = DOOR_LENGTH / 2 / CELL + wall / 2 / CELL;
+    const band = [], edge = [];
+    for (const loop of loops) {
+      const n = loop.length;
+      if (n < 3) continue;
+      const normals = inwardNormals(loops, loop);
+      // Vertex i moved `d` cells into the room.
+      const inset = (i, d) => {
+        const a = normals[(i - 1 + n) % n], b = normals[i % n];
+        let mx = a[0] + b[0], my = a[1] + b[1];
+        const ml = Math.hypot(mx, my) || 1;
+        mx /= ml; my /= ml;
+        const reach = d / Math.max(0.35, mx * b[0] + my * b[1]);
+        return [loop[i % n][0] + mx * reach, loop[i % n][1] + my * reach];
+      };
+      for (let i = 0; i < n; i += 1) {
+        const p = loop[i], q = loop[(i + 1) % n];
+        const length2 = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2;
+        if (length2 < 1e-12) continue;
+        const along = ([x, y]) => ((x - p[0]) * (q[0] - p[0]) + (y - p[1]) * (q[1] - p[1])) / length2;
+        const corners = [near, mid, far].map((d) => [inset(i, d), inset(i + 1, d)]);
+        const at = (t, k) => {
+          const [s0, s1] = corners[k];
+          return [s0[0] + (s1[0] - s0[0]) * t, s0[1] + (s1[1] - s0[1]) * t];
+        };
+        for (const [a, b] of outsideDoors(p, q, cut, space.uid)) {
+          const ta = along(a), tb = along(b);
+          band.push([at(ta, 0), at(tb, 0), at(tb, 1), at(ta, 1)]);
+          edge.push([at(ta, 1), at(tb, 1), at(tb, 2), at(ta, 2)]);
+        }
+      }
+    }
+    hereEdgeMaterial ||= flat(FIGURE_OUTLINE);
+    for (const [quads, mat] of [[band, material], [edge, hereEdgeMaterial]]) {
+      if (!quads.length) continue;
+      const positions = [];
+      for (const [a, b, c, d] of quads) {
+        for (const [x, y] of [a, b, c, a, c, d]) positions.push(x * CELL, y * CELL, FLOOR_BORDER);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      target.add(new THREE.Mesh(geometry, mat));
+    }
+  }
+
+  /* Each edge's unit normal pointing into the room (edge i runs from point i
+     to i + 1), the same way round the whole loop: whichever way most of its
+     edges' middles, stepped a little that way, land inside the room. */
+  function inwardNormals(loops, loop) {
+    const n = loop.length;
+    const normals = [];
+    let votes = 0;
+    for (let i = 0; i < n; i += 1) {
+      const [ax, ay] = loop[i], [bx, by] = loop[(i + 1) % n];
+      const length = Math.hypot(bx - ax, by - ay) || 1;
+      const nx = -(by - ay) / length, ny = (bx - ax) / length;
+      normals.push([nx, ny]);
+      if (length > 0.05) votes += insideLoops(loops, (ax + bx) / 2 + nx * 0.03, (ay + by) / 2 + ny * 0.03) ? 1 : -1;
+    }
+    return votes >= 0 ? normals : normals.map(([x, y]) => [-x, -y]);
   }
 
   /* The parts of the wall from a to b not lying inside a room whose walls
@@ -751,16 +1243,33 @@ export function createFloorplanScene() {
     // left slivers open there. Straight only where no outline passes.
     const spans = doorSpans(door, point);
     const pieces = spans.length ? spans : [[[px - dx, py - dy], [px + dx, py + dy]]];
-    const doorMaterial = flat(color);
+    // Cut only in the player's room's walls (addSpace).
+    const here = data.current_room.uid;
+    const doorMaterial = stacked ? flat(color)
+      : door.a === here || door.b === here ? cutawayMaterial(color) : flat(color);
     const lintelMaterial = stacked ? roofed(flat(STACK_WALL)) : null;
     for (const [a, b] of pieces) {
-      const piece = bar(a, b, doorHeight, doorMaterial, 0, BAR * 1.5);
+      // In the flat views, down through the floor slab like the walls.
+      const sunk = stacked ? 0 : FLOOR_SLAB;
+      const piece = bar(a, b, doorHeight + sunk, doorMaterial, -sunk, BAR * 1.5);
       if (piece) target.add(piece);
       const lintel = stacked && bar(a, b, STORY - doorHeight, lintelMaterial, doorHeight, BAR * 1.5);
       if (lintel) target.add(lintel);
     }
     // Stacked, a model of the building: no flat map marks on the ground.
     if (outside && !stacked) addExitArrow(door, point, angle, color);
+  }
+
+  /* A window in the flat views: a pane along the wall at its point, cut
+     away with the player's room's walls as a door is. */
+  function addWindow(pane) {
+    const [px, py] = pane.point;
+    const half = WINDOW_LENGTH / 2 / CELL;
+    const dx = Math.cos(pane.angle) * half, dy = Math.sin(pane.angle) * half;
+    const material = pane.a === data.current_room.uid ? cutawayMaterial(WINDOW_COLOR) : flat(WINDOW_COLOR);
+    const tall = WALL_HEIGHT * 0.38;
+    const piece = bar([px - dx, py - dy], [px + dx, py + dy], tall, material, WALL_HEIGHT / 2 - tall / 2, BAR * 1.6);
+    if (piece) target.add(piece);
   }
 
   /* The stretches of the outlines of the door's rooms -- both, since a
@@ -851,8 +1360,9 @@ export function createFloorplanScene() {
     const color = lit ? COLORS.reachable : COLORS.visited;
     const icon = new THREE.Sprite(new THREE.SpriteMaterial({
       map: stairTexture(Boolean(up), Boolean(down), color),
-      // Stacked, walls and roofs hide it like anything else.
-      transparent: true, depthTest: stacked,
+      // Walls, floors and roofs hide it like anything else (user,
+      // 2026-12-02: it showed through the floors).
+      transparent: true, depthTest: true,
     }));
     icon.renderOrder = 10;
     // The tile the player stands on is the one they click to change floor:
@@ -860,9 +1370,9 @@ export function createFloorplanScene() {
     const markerSize = here ? HERE_MARKER_SIZE : MARKER_SIZE;
     icon.scale.set(markerSize, markerSize, 1);
     icon.userData.stair = { up: Boolean(up), down: Boolean(down), color, hot: null };
-    // On the floor, at the room's centre: the sprite's own centre is what
-    // lands on that point, whatever the camera's tilt.
-    icon.position.set(space.label[0] * CELL, space.label[1] * CELL, BAR);
+    // Over the floor, at the room's centre, raised by half its size so the
+    // floor does not hide its lower half now that it is depth-tested.
+    icon.position.set(space.label[0] * CELL, space.label[1] * CELL, markerSize * 0.55);
     if (here) {
       icon.userData.roomUid = up && down ? space.uid : (up || down);
       icon.userData.upUid = up;
@@ -896,7 +1406,10 @@ export function createFloorplanScene() {
     return plan.spaces.find((space) => space.uid === uid)?.floor ?? 0;
   }
 
-  function render(view, floorplan) {
+  function render(view, floorplan, model = null) {
+    outside = model?.on_plan ? model : null;
+    // The room left behind, for the door the player came in by (addYou).
+    if (data?.current_room?.uid !== view.current_room?.uid) cameFrom = data?.current_room?.uid ?? null;
     data = view;
     plan = floorplan;
     clear();
@@ -910,8 +1423,26 @@ export function createFloorplanScene() {
       if (p.locked) locked.add(`${p.from_room_id}|${p.to_room_id}`).add(`${p.to_room_id}|${p.from_room_id}`);
     }
     if (!stacked) {
+      // Above the ground, the building's floors under this one: one solid
+      // storey each, walls round it and roof on top, its top flush under
+      // the floor above -- no rooms, lines or names (user, 2026-12-02);
+      // the world behind drops with them (groundBelow, main.js
+      // drawWorldBehind).
+      const levels = plan.levels || [];
+      const mine = levels[floor] ?? floor;
+      lift = Math.max(0, mine) * FLAT_STOREY;
+      // From the place's model when it has one, so the storeys below show
+      // the building's own outline as the map draws it outside: its roofs,
+      // merlons and setbacks, in one flat colour.
+      if (mine > 0 && outside) drawUnder(mine);
+      else {
+        levels.forEach((level, f) => {
+          if (level >= 0 && level < mine) drawMass(f, (level - mine) * FLAT_STOREY - FLOOR_SLAB);
+        });
+      }
       drawFloor(floor, floor, neighborIds, locked);
     } else {
+      lift = 0;
       // Every floor, every room, one fixed story (and a gap) apart by level, the
       // player's floor at z = 0 so labels and framing need no offset.
       const levels = plan.levels || [];
@@ -931,7 +1462,21 @@ export function createFloorplanScene() {
     stepPop(performance.now());
     drawPeople();
     const current = plan.spaces.find((space) => space.uid === view.current_room.uid);
-    return current ? middleOf(current) : { x: 0, y: 0 };
+    const middle = current ? middleOf(current) : { x: 0, y: 0 };
+    aimCutaway(middle, current);
+    return middle;
+  }
+
+  /* The cutaway round the room at `middle` (middleOf): a circle reaching
+     CUT_MARGIN past its corners; none in the stacked view. */
+  function aimCutaway(middle, current) {
+    cutaway.uCutFocus.value.set(middle.x, middle.y, 0);
+    const loops = current ? outlineOf(current).map((loop) => loop.map(([x, y]) => [x * CELL, y * CELL])) : [];
+    cutaway.uCutBack.value.image.data.set(cutBacks(loops, middle));
+    cutaway.uCutBack.value.needsUpdate = true;
+    cutaway.uCutEdge.value = CUT_EDGE * CELL;
+    cutaway.uCutRadius.value = stacked || !middle.size ? 0
+      : Math.hypot(middle.size.x, middle.size.y) / 2 + CUT_MARGIN * CELL;
   }
 
   /* One floor's rooms, walls, doors and (on the player's floor) stair
@@ -950,6 +1495,9 @@ export function createFloorplanScene() {
     const doors = plan.doors.filter((door) =>
       door.floor === floor && shown.has(door.a) && (!door.b || shown.has(door.b)));
     doorSpots = doors.map((door) => ({ ...doorOnWall(door), rooms: [door.a, door.b] }));
+    const hereSpace = plan.spaces.find((s) => s.uid === data.current_room.uid && s.floor === floor);
+    hereLoops = hereSpace ? outlineOf(hereSpace) : null;
+    hereCaps.clear();
     // Whether a point (in cells) lies inside a shown room whose walls
     // outrank `rank`: the wall there belongs to that room (uncovered).
     const ranked = plan.spaces.filter((space) => states.has(space.uid))
@@ -964,6 +1512,12 @@ export function createFloorplanScene() {
     doors.forEach((door, i) => {
       addDoor(door, doorSpots[i], door.b ? locked.has(`${door.a}|${door.b}`) : false);
     });
+    // Stacked, the windows are the walls' dressing (dressWalls).
+    if (!stacked) {
+      for (const pane of plan.windows || []) {
+        if (pane.floor === floor && states.has(pane.a)) addWindow(pane);
+      }
+    }
     if (stacked) dressWalls(floor, states);
     if (stacked) {
       const caves = plan.spaces.filter((space) => (space.floor ?? 0) === floor
@@ -976,6 +1530,47 @@ export function createFloorplanScene() {
     for (const [uid, ways] of stairWays(floor)) {
       const space = plan.spaces.find((s) => s.uid === uid);
       if (space && states.has(uid)) addStairIcon(space, states.get(uid), ways, neighborIds);
+    }
+  }
+
+  /* The building under the player's floor, `mine` storeys up, as the
+     place's model (mapgen/local/plan_model.py) is outside: every voxel of it
+     below that floor, in UNDER_COLOR, its top flush under the floor. The
+     bank of ground round its foot (`ground` voxels) is the world's, drawn
+     behind (main.js drawWorldBehind). */
+  function drawUnder(mine) {
+    const { x0, y0, per, storey } = outside.on_plan;
+    const cut = mine * storey;
+    if (!underKept || underKept[0] !== outside || underKept[1] !== cut) {
+      underKept?.[2].dispose();
+      const geometry = underGeometry(outside.voxels, cut);
+      geometry.userData.kept = true;
+      underKept = [outside, cut, geometry];
+    }
+    const mesh = new THREE.Mesh(underKept[2], new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    // Voxel (i, j, z) to this scene: plan cells, CELL each, and a storey
+    // of `storey` voxels FLAT_STOREY tall, the ground `mine` storeys down.
+    mesh.scale.set(CELL / per, CELL / per, FLAT_STOREY / storey);
+    mesh.position.set(x0 * CELL, y0 * CELL, -mine * FLAT_STOREY - FLOOR_SLAB);
+    group.add(mesh);
+  }
+
+  /* One floor under the player's as a solid storey of the building, its
+     bottom at `z`, for a place with no model to draw them from (drawUnder):
+     every room of it raised a storey, in UNDER_COLOR, the rooms run
+     together into one block. */
+  function drawMass(floor, z) {
+    const flat = (shade) => new THREE.MeshBasicMaterial({ color: new THREE.Color(UNDER_COLOR).multiplyScalar(shade) });
+    const roof = flat(UNDER_SHADE.top);
+    const wall = flat(UNDER_SHADE.x);
+    for (const space of plan.spaces) {
+      if ((space.floor ?? 0) !== floor || space.outdoor) continue;
+      const shape = shapeOf(outlineOf(space));
+      if (!shape) continue;
+      const block = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: FLAT_STOREY, bevelEnabled: false }),
+        [roof, wall]);
+      block.position.z = z;
+      group.add(block);
     }
   }
 
@@ -1013,7 +1608,7 @@ export function createFloorplanScene() {
   /* The stacked view's trim on one floor's outside walls (stack-dress.js):
      each run of wall with no room of this floor on one side of it, doorways
      left out, merlons along the top where a crenellated roof is open to
-     the sky. Caves have none: their rock is their wall. */
+     the sky; and the floor plan's windows. Caves have none: their rock is their wall. */
   function dressWalls(floor, states) {
     const onFloor = plan.spaces.filter((space) => (space.floor ?? 0) === floor);
     const loopsOf = new Map(onFloor.map((space) => [space.uid, outlineOf(space)]));
@@ -1023,10 +1618,10 @@ export function createFloorplanScene() {
     for (const space of onFloor) {
       if (!states.has(space.uid) || plan.rock?.[floor]?.fills?.[space.uid]?.length) continue;
       // Open ground's edge is the place's wall: plain, no windows.
-      if (space.outdoor) continue;
+      if (space.outdoor && !space.roof) continue;
       const loops = loopsOf.get(space.uid);
       const merlons = !hasAbove(space)
-        && roofForRoom(plan.roof, biggestLoop(loops)) === "crenellated";
+        && roofForRoom(space.roof || plan.roof, biggestLoop(loops)) === "crenellated";
       for (const loop of loops) {
         for (let i = 0; i < loop.length; i += 1) {
           for (const [a, b] of outsideDoors(loop[i], loop[(i + 1) % loop.length], cut, space.uid)) {
@@ -1040,9 +1635,15 @@ export function createFloorplanScene() {
         }
       }
     }
+    const thick = BAR * (1 + 0.12 * WALL_RANK.current);
     if (walls.length) {
-      target.add(wallTrim(walls, { story: STORY, wall: BAR * (1 + 0.12 * WALL_RANK.current), color: STACK_TRIM }));
+      target.add(wallTrim(walls, { story: STORY, wall: thick, color: STACK_TRIM }));
     }
+    // Each shown room's windows, where the plan put them (mapgen/local/windows.py).
+    const panes = (plan.windows || [])
+      .filter((pane) => pane.floor === floor && states.has(pane.a))
+      .map((pane) => ({ point: [pane.point[0] * CELL, pane.point[1] * CELL], angle: pane.angle }));
+    if (panes.length) target.add(windowPanes(panes, { story: STORY, wall: thick, color: STACK_PANE }));
   }
 
   /* The middle of a room's drawn outline (its bounding box), for the camera
@@ -1109,6 +1710,24 @@ export function createFloorplanScene() {
       || data.neighbors.find((n) => n.room.uid === uid)?.room || null;
   }
 
+  /* The person whose figure is under the pointer (the nearest hit), for
+     the name tooltip; null over nobody. */
+  const localRay = new THREE.Ray();
+  const toLocal = new THREE.Matrix4();
+  const hitPoint = new THREE.Vector3();
+  function personAt(raycaster) {
+    if (!raycaster || !figureSpots.length) return null;
+    group.updateMatrixWorld(true);
+    localRay.copy(raycaster.ray).applyMatrix4(toLocal.copy(group.matrixWorld).invert());
+    let best = null, bestDistance = Infinity;
+    for (const spot of figureSpots) {
+      if (!localRay.intersectBox(spot.box, hitPoint)) continue;
+      const distance = hitPoint.distanceToSquared(localRay.origin);
+      if (distance < bestDistance) { best = spot.person; bestDistance = distance; }
+    }
+    return best;
+  }
+
   /* Light the stair arrow under the pointer (stairTexture's `hot`), and
      put out the one lit before. Returns whether anything changed, so the
      caller draws only then. */
@@ -1141,7 +1760,7 @@ export function createFloorplanScene() {
     fighting = Boolean(active);
     if (data?.current_room?.uid !== roomUid) return;
     hereMaterial?.color.setHex(hereColor(fighting));
-    hereFaceMaterial?.color.setHex(faceColor(hereColor(fighting)));
+    hereBorderMaterial?.color.setHex(hereColor(fighting));
   }
 
   /* Each room drawn on this floor, for the names written inside them
@@ -1162,7 +1781,12 @@ export function createFloorplanScene() {
   }
 
   return {
-    scene, render, pick, roomAt, hover, popRoom, stepPop, setFighting, labels, dispose: clear, setPeople,
+    /* How far above the ground the floor drawn as the player's stands, in
+       this scene's units (main.js drawWorldBehind drops the world by it). */
+    groundBelow: () => lift,
+    /* The plan's box, [x0, y0, x1, y1] in cells, or null. */
+    planBounds: () => plan?.bounds ?? null,
+    scene, render, pick, roomAt, personAt, hover, popRoom, stepPop, setFighting, labels, dispose: clear, setPeople,
     get view() { return data; },
     /* The stacked view (every floor, every room) on or off; the caller
        redraws. */

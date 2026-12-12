@@ -19,12 +19,12 @@ const EDGE_MARGIN = 6;
 // Gap between the top of a marker and the tag standing over it.
 const LABEL_LIFT = 6;
 // A far POI's icon (ring, or a city's battlement) is a pin on the map: its
-// foot stands this many pixels over the place's ground point, at least
-// ICON_LIFT_MIN and at most ICON_LIFT_MAX whatever the model's height, zoom
-// or tilt. Standing on the model's far top corner, as a name card does, put
-// a city's icon a screen's worth above the city and swung it with every tilt.
+// foot stands LABEL_LIFT pixels over the top of the model at its centre, and
+// at least ICON_LIFT_MIN over the place's ground point. Capping the lift left
+// the icon in the middle of a tall model; standing on the model's far top
+// corner, as a name card does, put a city's icon a screen's worth above the
+// city and swung it with every tilt -- the centre does neither.
 const ICON_LIFT_MIN = 4;
-const ICON_LIFT_MAX = 24;
 // Pixels of slack past the viewport a POI can be and still count as on
 // screen, so a tag does not flip to an edge arrow the moment its pillar's
 // centre crosses the edge while half of it is still visible.
@@ -44,38 +44,63 @@ const NAME_RADIUS = 60;
 const EDGE_SIZE_MAX = 14;
 const EDGE_SIZE_MIN = 9;
 const EDGE_FAR = 2000;
-// The plumb bob over the player shows once their figure is drawn shorter
-// than this many CSS pixels (about 23 at its full size): zoomed out, the
-// figure shrinks to a speck that is easy to lose on the map.
+// The dot on the player shows once their figure is drawn shorter than this
+// many CSS pixels (about 23 at its full size): zoomed out, the figure
+// shrinks to a speck that is easy to lose on the map.
 const BOB_BELOW_PX = 16;
-// Gap between the top of the figure and the tip of the bob.
-const BOB_LIFT = 2;
-// The bob as pixel art, one row per string: O outline, Y the player's
-// yellow, H a lighter glint, "." empty. Drawn two CSS pixels per pixel.
+// The plumb bob as pixel art, one row per string: O outline, Y the player's
+// green, H its lit facets, D its shaded ones, "." empty. A cut gem, a short
+// crown over a long point; drawn two CSS pixels per pixel, its point hung
+// BOB_LIFT over the figure's head (the disc it replaced was too plain, and
+// its middle hard to tell from the figure's: user, 2026-12-07).
 const BOB_PIXELS = [
+  "...OOO...",
+  "..OHHYO..",
+  ".OHHYYDO.",
+  "OHHYYYDDO",
+  "OHYYYYYDO",
+  ".OHYYYDO.",
+  ".OHYYYDO.",
+  "..OHYDO..",
+  "..OHYDO..",
+  "...OYO...",
+  "...OYO...",
+  "....O....",
+];
+// Gap between the figure's head and the bob's point, CSS pixels.
+const BOB_LIFT = 2;
+
+// The skull hung over a body that was one of the player's characters
+// (game/people_map.py `mine`), so they can find it again: O outline, Y bone,
+// H a lighter glint, as the bob.
+const SKULL_PIXELS = [
   "..OOOOO..",
   ".OYYYYYO.",
   "OYHHYYYYO",
   "OYHYYYYYO",
-  "OYYYYYYYO",
-  "OYYYYYYYO",
+  "OYOOYOOYO",
+  "OYOOYOOYO",
+  "OYYYOYYYO",
   ".OYYYYYO.",
-  ".OYYYYYO.",
-  "..OYYYO..",
-  "..OYYYO..",
-  "...OYO...",
+  "..OYOYO..",
+  "...OOO...",
   "....O....",
 ];
+// Gap between the body on the ground and the skull's point, CSS pixels.
+const SKULL_LIFT = 6;
+// Gap between a lit city building's eaves and the bottom of its name, CSS pixels.
+const BUILDING_TAG_LIFT = 10;
 
-/* An SVG of BOB_PIXELS: one path per colour, each pixel a unit square. */
-function bobSvg() {
-  const paths = { O: "", Y: "", H: "" };
-  BOB_PIXELS.forEach((row, y) => [...row].forEach((cell, x) => {
+/* An SVG of `pixels` (BOB_PIXELS by default): one path per colour, each
+   pixel a unit square. ground-item-hud.js draws its bag with it too. */
+export function bobSvg(pixels = BOB_PIXELS) {
+  const paths = { O: "", Y: "", H: "", D: "" };
+  pixels.forEach((row, y) => [...row].forEach((cell, x) => {
     if (cell in paths) paths[cell] += `M${x} ${y}h1v1h-1z`;
   }));
-  return `<svg viewBox="0 0 ${BOB_PIXELS[0].length} ${BOB_PIXELS.length}" shape-rendering="crispEdges" aria-hidden="true">`
+  return `<svg viewBox="0 0 ${pixels[0].length} ${pixels.length}" shape-rendering="crispEdges" aria-hidden="true">`
     + `<path class="bob-line" d="${paths.O}"/><path class="bob-fill" d="${paths.Y}"/>`
-    + `<path class="bob-glint" d="${paths.H}"/></svg>`;
+    + `<path class="bob-glint" d="${paths.H}"/><path class="bob-shade" d="${paths.D}"/></svg>`;
 }
 
 function edgeSize(distance) {
@@ -85,6 +110,14 @@ function edgeSize(distance) {
 
 function capital(word) {
   return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/* The words on a place's map tag: its own name alone. The server's `label`
+   adds its region ("X, the Crystal Vein Highlands") for the enter prompt;
+   on the tag that ran to three lines. A place not seen yet has no name and
+   its label is "?". */
+function tagName(poi) {
+  return poi.name || poi.label || poi.uid;
 }
 
 /* "3/5": where a word sits on its scale (lowest first), "" with no scale. */
@@ -107,6 +140,23 @@ function safeArea(container, size) {
     right: size.width - (parseFloat(style.paddingRight) || 0),
     bottom: size.height - (parseFloat(style.paddingBottom) || 0),
   };
+}
+
+/* How far down the layer the title band across the top of the map (the
+   ground readout, or a room's name on the local map) reaches, in the
+   layer's own pixels; 0 with no band. A place's card on screen is kept
+   under it, or the band hides the card's top lines. Measured each frame
+   because the band wraps to two lines on a narrow map. */
+function topBandBottom(container) {
+  const stage = container.parentElement;
+  if (!stage) return 0;
+  const origin = container.getBoundingClientRect();
+  let bottom = 0;
+  for (const element of stage.querySelectorAll(".ground-readout, .local-hud")) {
+    if (element.hidden) continue;
+    bottom = Math.max(bottom, element.getBoundingClientRect().bottom - origin.top);
+  }
+  return bottom;
 }
 
 /* Boxes edge tags must not cover, in the layer's own pixels: the HUD laid
@@ -220,7 +270,7 @@ export function createPoiHud(container, { onHover } = {}) {
     setHovered(to && container.contains(to) ? tagUid(to) : null);
   });
 
-  /* The player's own edge arrow, in the orb's yellow: shown only once the
+  /* The player's own edge arrow, in the orb's green: shown only once the
      camera is panned far enough that the orb is off screen, pointing the
      way back to it with the distance from the view's centre. */
   const playerTag = (() => {
@@ -239,9 +289,9 @@ export function createPoiHud(container, { onHover } = {}) {
     return tag;
   })();
 
-  /* A plumb bob hung over the player while zoomed out: one rounded
-     pixel-art teardrop, in the orb's yellow, its point just over the figure's head.
-     Takes no pointer (game.css). */
+  /* A plumb bob over the player while zoomed out: a pixel-art gem in the
+     orb's green, its point over the figure's head. Takes no pointer
+     (game.css). */
   const playerBob = (() => {
     if (!container) return null;
     const bob = document.createElement("div");
@@ -252,6 +302,47 @@ export function createPoiHud(container, { onHover } = {}) {
     container.append(bob);
     return bob;
   })();
+
+  /* The name over the city building lit for the player (cityOverlay). */
+  const buildingTag = (() => {
+    if (!container) return null;
+    const tag = document.createElement("div");
+    tag.className = "city-building-tag";
+    tag.hidden = true;
+    container.append(tag);
+    return tag;
+  })();
+
+  /* Skulls over the player's own dead (state.bodyMarks, main.js), made as
+     they are needed and kept. */
+  const skulls = [];
+  function skullAt(index) {
+    while (container && skulls.length <= index) {
+      const skull = document.createElement("div");
+      skull.className = "player-bob body-skull";
+      skull.hidden = true;
+      skull.innerHTML = bobSvg(SKULL_PIXELS);
+      container.append(skull);
+      skulls.push(skull);
+    }
+    return skulls[index] ?? null;
+  }
+
+  /* A skull over each of the player's own dead in view (state.bodyMarks). */
+  function placeSkulls(camera, state, halfW, halfH, safe) {
+    let shown = 0;
+    for (const mark of state.bodyMarks || []) {
+      const [bx, by] = worldDeltaToScreen(camera, mark.x - camera.targetX, mark.y - camera.targetY, mark.z ?? 0);
+      const qx = halfW + bx, qy = halfH + by;
+      if (qx < safe.left || qx > safe.right || qy < safe.top || qy > safe.bottom) continue;
+      const skull = skullAt(shown);
+      if (!skull) break;
+      skull.hidden = false;
+      skull.style.transform = `translate(${Math.round(qx)}px, ${Math.round(qy - SKULL_LIFT)}px)`;
+      shown += 1;
+    }
+    for (let i = shown; i < skulls.length; i += 1) skulls[i].hidden = true;
+  }
 
   /* Pin an off-screen tag to the view's edge along the line from screen
      centre to its target, clear of the boxes already placed this frame. */
@@ -281,6 +372,8 @@ export function createPoiHud(container, { onHover } = {}) {
   function makeTag(poi) {
     const tag = document.createElement("div");
     tag.className = "poi-tag";
+    // A place not seen yet is only a "?" in a circle (game.css).
+    if (poi.seen === false) tag.classList.add("poi-tag-unseen");
     // Which place a double-click on the tag walks to (placeAt).
     tag.dataset.uid = poi.uid;
     // The same colour the pillar is painted, so tag and marker read as one.
@@ -298,38 +391,72 @@ export function createPoiHud(container, { onHover } = {}) {
     // battlement instead: three merlons, one line, as the ring is.
     if (poi.large) {
       ring.classList.add("poi-tag-keep");
-      ring.innerHTML = `<svg viewBox="0 0 19 12" shape-rendering="crispEdges" aria-hidden="true">`
-        + `<path d="M1 11V1H4V5H8V1H11V5H15V1H18V11Z"/></svg>`;
+      // A filled outline two pixels wide on whole pixels, mirror-equal
+      // about its middle (x 10.5): a stroke centred on the lines split
+      // pixels and rounded heavier on one side.
+      ring.innerHTML = `<svg viewBox="0 0 21 13" shape-rendering="crispEdges" aria-hidden="true">`
+        + `<path fill-rule="evenodd" d="M0 0H5V4H8V0H13V4H16V0H21V13H0Z`
+        + `M2 2V11H19V2H18V6H11V2H10V6H3V2Z"/></svg>`;
     }
     const name = document.createElement("span");
     name.className = "poi-tag-name";
-    name.textContent = poi.label || poi.name || poi.uid;
-    // How hard the place is (its difficulty, coloured by its tier 1-5) and
-    // how hostile, each named and placed on its scale ("3/5"); its level
-    // once it is built. Shown only while the tag is hovered (game.css),
-    // near or far.
+    name.textContent = tagName(poi);
+    // The place's level, once it is built: a number in a small box at the
+    // left of the name. How hard the place is (its difficulty, coloured by
+    // its tier 1-5) and how hostile, each named and placed on its scale
+    // ("3/5"). All shown only while the tag is open (game.css), near or far.
+    const level = document.createElement("span");
+    level.className = "poi-tag-lvl";
+    level.textContent = poi.level != null ? String(poi.level) : "";
     const danger = document.createElement("span");
     danger.className = "poi-tag-danger";
     danger.textContent = poi.difficulty_name
       ? `Difficulty: ${capital(poi.difficulty_name)} ${onScale(poi.difficulty_name, poi.difficulty_scale)}` : "";
     danger.dataset.danger = String(poi.difficulty ?? 1);
     const hostility = document.createElement("span");
-    hostility.className = "poi-tag-level";
+    hostility.className = "poi-tag-hostility";
     hostility.textContent = poi.hostility_name
       ? `Hostility: ${capital(poi.hostility_name)} ${onScale(poi.hostility_name, poi.hostility_scale)}` : "";
-    const level = document.createElement("span");
-    level.className = "poi-tag-level";
-    level.textContent = poi.level != null ? `Level ${poi.level}` : "";
-    // A thin rule between the name and the line under it, left out when
+    // A thick rule between the title and the lines under it, left out when
     // there is nothing under it to separate.
     const flourish = document.createElement("span");
     flourish.className = "poi-tag-flourish";
-    if (danger.textContent || hostility.textContent || level.textContent) flourish.dataset.show = "";
+    if (danger.textContent || hostility.textContent) flourish.dataset.show = "";
     const distance = document.createElement("span");
     distance.className = "poi-tag-distance";
-    tag.append(arrow, ring, name, flourish, danger, hostility, level, distance);
+    // While the card is open only this takes the pointer: the box the tag
+    // filled closed (placeHit). The open card does not keep itself open.
+    const hit = document.createElement("span");
+    hit.className = "poi-tag-hit";
+    tag.append(hit, arrow, ring, level, name, flourish, danger, hostility, distance);
     container.append(tag);
     return tag;
+  }
+
+  /* An open card takes no pointer but its hit box (.poi-tag-hit, game.css):
+     the box the tag filled closed, so the card stays open only while the
+     pointer is where it was when it opened. Closed, the tag's own size is
+     kept for it (on screen, in `closedSize`, and unscaled, as --hit-w/h).
+     Open, the hit box is moved back from the card's foot (x, y) to where
+     the closed tag stood (hx, hy): an open card is pushed further inside
+     the map than a closed one. Both points in screen px; the tag is scaled
+     (--icon-scale, --label-scale), so the shift is divided by its scale. */
+  const closedSize = new WeakMap();
+  const isOpen = (tag) => tag.matches(":hover") || tag.classList.contains("poi-tag-lit");
+  function placeHit(tag, open, x, y, hx = x, hy = y) {
+    const hit = tag.querySelector(".poi-tag-hit");
+    if (!open) {
+      const box = tag.getBoundingClientRect();
+      closedSize.set(tag, { w: box.width, h: box.height });
+      const w = `${tag.offsetWidth}px`;
+      const h = `${tag.offsetHeight}px`;
+      if (tag.style.getPropertyValue("--hit-w") !== w) tag.style.setProperty("--hit-w", w);
+      if (tag.style.getPropertyValue("--hit-h") !== h) tag.style.setProperty("--hit-h", h);
+      if (hit.style.transform) hit.style.transform = "";
+      return;
+    }
+    const scale = tag.getBoundingClientRect().width / (tag.offsetWidth || 1) || 1;
+    hit.style.transform = `translate(calc(-50% + ${(hx - x) / scale}px), ${(hy - y) / scale}px)`;
   }
 
   /* Reconcile the tag set with the POI list, which main.js polls and
@@ -341,7 +468,7 @@ export function createPoiHud(container, { onHover } = {}) {
       // A site is built in place (game/poi_generation.py): same uid, now
       // with a name, a kind and a level. Its tag is drawn again to match.
       const tag = tags.get(poi.uid);
-      const label = poi.label || poi.name || poi.uid;
+      const label = tagName(poi);
       if (tag && tag.querySelector(".poi-tag-name").textContent !== label) {
         if (hovered === poi.uid) clearHovered();
         tag.remove();
@@ -376,6 +503,29 @@ export function createPoiHud(container, { onHover } = {}) {
       container.hidden = true;
       clearHovered();
     },
+    /* Walking a city's streets, where the places' tags and arrows are out
+       of the picture: only the skulls over the player's own dead, and the
+       name of the building lit for them (state.cityBuilding, main.js). */
+    cityOverlay({ camera, size, state }) {
+      if (!container) return;
+      const building = state.cityBuilding;
+      if (!(state.bodyMarks || []).length && !building) { this.hide(); return; }
+      container.hidden = false;
+      clearHovered();
+      for (const element of container.children) {
+        if (!element.classList.contains("body-skull") && element !== buildingTag) element.hidden = true;
+      }
+      const halfW = size.width / 2, halfH = size.height / 2;
+      const safe = safeArea(container, size);
+      placeSkulls(camera, state, halfW, halfH, safe);
+      if (!building) { buildingTag.hidden = true; return; }
+      const [bx, by] = worldDeltaToScreen(camera, building.x - camera.targetX, building.y - camera.targetY, building.z ?? 0);
+      const qx = halfW + bx, qy = halfH + by;
+      if (qx < safe.left || qx > safe.right || qy < safe.top || qy > safe.bottom) { buildingTag.hidden = true; return; }
+      if (buildingTag.textContent !== building.name) buildingTag.textContent = building.name;
+      buildingTag.hidden = false;
+      buildingTag.style.transform = `translate(${Math.round(qx)}px, ${Math.round(qy - BUILDING_TAG_LIFT)}px) translate(-50%, -100%)`;
+    },
     /* The place whose model is under the pointer on the map, or null
        (main.js raycasts markers.poiUnderRay on pointermove). */
     hoverModel(uid) {
@@ -401,16 +551,20 @@ export function createPoiHud(container, { onHover } = {}) {
        on. A POI outside the loaded terrain window has no pillar and no
        anchor, and is tagged at ground level -- it is off screen anyway, so
        only its direction is ever seen. */
-    update({ camera, size, state, anchors, playerZ, playerPx }) {
+    update({ camera, size, state, anchors, playerZ, playerPx, hiddenAt }) {
       if (!container) return;
       container.hidden = false;
+      // A city building's name is the city overlay's alone.
+      if (buildingTag) buildingTag.hidden = true;
       sync(state.pois);
       // The projection is centred on the canvas; the tags are kept to the
       // part of it nothing else covers (see safeArea).
       const halfW = size.width / 2;
       const halfH = size.height / 2;
       const safe = safeArea(container, size);
+      const bandBottom = topBandBottom(container);
       const offscreen = [];
+      placeSkulls(camera, state, halfW, halfH, safe);
       for (const poi of state.pois) {
         const tag = tags.get(poi.uid);
         const anchor = anchors.get(poi.uid);
@@ -438,6 +592,19 @@ export function createPoiHud(container, { onHover } = {}) {
         const distance = Math.hypot(worldX - state.player.x, worldY - state.player.y);
         const far = distance > NAME_RADIUS;
         tag.classList.toggle("poi-tag-far", far);
+        // A tag is DOM over the canvas, with no depth: hidden while the
+        // middle of the model's roof is behind a hill or another model, or
+        // it showed through them at a low tilt.
+        if (onScreen && anchor?.minX !== undefined && hiddenAt) {
+          const roofX = (anchor.minX + anchor.maxX) / 2;
+          const roofY = (anchor.minY + anchor.maxY) / 2;
+          const [rx, ry] = worldDeltaToScreen(
+            camera, roofX - camera.targetX, roofY - camera.targetY, anchor.topZ);
+          if (hiddenAt(halfW + rx, halfH + ry, roofX, roofY, anchor.topZ, poi.uid)) {
+            tag.hidden = true;
+            continue;
+          }
+        }
         if (onScreen && far) {
           tag.hidden = false;
           tag.classList.remove("poi-tag-edge");
@@ -447,8 +614,23 @@ export function createPoiHud(container, { onHover } = {}) {
           const [, groundSy] = worldDeltaToScreen(
             camera, worldX - camera.targetX, worldY - camera.targetY, anchor?.groundZ ?? anchor?.topZ ?? 0);
           const groundY = halfH + groundSy;
-          const lift = Math.max(ICON_LIFT_MIN, Math.min(ICON_LIFT_MAX, groundY - py + LABEL_LIFT));
-          tag.style.transform = `translate(${px}px, ${groundY - lift}px) translate(-50%, -100%) scale(var(--icon-scale, 1))`;
+          const lift = Math.max(ICON_LIFT_MIN, groundY - py + LABEL_LIFT);
+          let fx = px;
+          let fy = groundY - lift;
+          // Open (hovered or lit), the ring is a whole card growing up from
+          // its foot: kept inside the map and under the title band, never
+          // over the band or past the map's edge. Its hit box stays on the
+          // ring (placeHit).
+          const open = isOpen(tag);
+          if (open) {
+            const box = tag.getBoundingClientRect();
+            const halfTagW = box.width / 2 + EDGE_MARGIN;
+            const tagH = box.height + EDGE_MARGIN;
+            fx = Math.max(safe.left + halfTagW, Math.min(safe.right - halfTagW, fx));
+            fy = Math.max(Math.max(safe.top, bandBottom) + tagH, Math.min(safe.bottom - EDGE_MARGIN, fy));
+          }
+          placeHit(tag, open, fx, fy, px, groundY - lift);
+          tag.style.transform = `translate(${fx}px, ${fy}px) translate(-50%, -100%) scale(var(--icon-scale, 1))`;
           setOpacity(tag, anchor?.opacity ?? 1);
           setDistance(poi.uid, tag, "");
           continue;
@@ -462,10 +644,16 @@ export function createPoiHud(container, { onHover } = {}) {
           // (--icon-scale for a far ring, --label-scale for a near name
           // card, both set on the stage by main.js).
           const box = tag.getBoundingClientRect();
-          const halfTagW = box.width / 2 + EDGE_MARGIN;
-          const tagH = box.height + EDGE_MARGIN;
-          const tx = Math.max(safe.left + halfTagW, Math.min(safe.right - halfTagW, px));
-          const ty = Math.max(safe.top + tagH, Math.min(safe.bottom - EDGE_MARGIN, topY - LABEL_LIFT));
+          const keepInside = (width, height) => [
+            Math.max(safe.left + width / 2 + EDGE_MARGIN, Math.min(safe.right - width / 2 - EDGE_MARGIN, px)),
+            Math.max(Math.max(safe.top, bandBottom) + height + EDGE_MARGIN,
+              Math.min(safe.bottom - EDGE_MARGIN, topY - LABEL_LIFT)),
+          ];
+          const [tx, ty] = keepInside(box.width, box.height);
+          // Open, its hit box stays where the closed name stood (placeHit).
+          const open = isOpen(tag);
+          const closed = closedSize.get(tag) ?? { w: box.width, h: box.height };
+          placeHit(tag, open, tx, ty, ...(open ? keepInside(closed.w, closed.h) : []));
           const scale = far ? "var(--icon-scale, 1)" : "var(--label-scale, 1)";
           tag.style.transform = `translate(${tx}px, ${ty}px) translate(-50%, -100%) scale(${scale})`;
           // Fades in with the POI's model rather than popping up first.
@@ -492,8 +680,10 @@ export function createPoiHud(container, { onHover } = {}) {
       // The player's arrow is placed first, so POI arrows step around it.
       let playerOffScreen = false;
       if (playerTag) {
+        // Where the player is drawn (main.js city mode: their spot in the city).
+        const me = state.playerShown ?? state.player;
         const [sx, sy] = worldDeltaToScreen(
-          camera, state.player.x - camera.targetX, state.player.y - camera.targetY, playerZ ?? 0);
+          camera, me.x - camera.targetX, me.y - camera.targetY, playerZ ?? 0);
         const px = halfW + sx;
         const py = halfH + sy;
         const onScreen = px >= safe.left && px <= safe.right && py >= safe.top && py <= safe.bottom;
@@ -502,16 +692,18 @@ export function createPoiHud(container, { onHover } = {}) {
         if (playerBob) {
           const show = onScreen && playerPx != null && playerPx < BOB_BELOW_PX;
           playerBob.hidden = !show;
-          // The figure's origin is about its middle; the tip sits over its head.
-          // Whole pixels, so the pixel art stays crisp.
+          // The figure's origin is three quarters up it (markers.js: feet
+          // POLE_HALF_HEIGHT below, head half a unit above, of 2 units), so
+          // its head is a quarter of its height higher. Whole pixels, so the
+          // pixel art stays crisp.
           if (show) {
-            playerBob.style.transform = `translate(${Math.round(px)}px, ${Math.round(py - playerPx / 2 - BOB_LIFT)}px)`;
+            playerBob.style.transform = `translate(${Math.round(px)}px, ${Math.round(py - playerPx / 4 - BOB_LIFT)}px)`;
           }
         }
         if (!onScreen) {
           pinToEdge(playerTag, sx, sy, edge);
           const away = String(Math.round(Math.hypot(
-            state.player.x - camera.targetX, state.player.y - camera.targetY)));
+            me.x - camera.targetX, me.y - camera.targetY)));
           const span = playerTag.querySelector(".poi-tag-distance");
           if (span.textContent !== away) span.textContent = away;
         }

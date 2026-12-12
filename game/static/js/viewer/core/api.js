@@ -15,6 +15,6 @@ async function request(url, options) {
 
 export const api = {
   map: () => request("/api/world/map"),
-  pois: () => request("/api/pois"),
+  pois: (version) => request(version ? `/api/pois?version=${encodeURIComponent(version)}` : "/api/pois"),
   explored: () => request("/api/explored"),
 };

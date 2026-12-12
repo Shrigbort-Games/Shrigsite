@@ -54,8 +54,14 @@ function winningSide(biome, waterLut, children, count, picked) {
   return kept;
 }
 
-/* The biome most of `picked` share; the first seen wins a tie. */
-function mostCommon(biome, picked, kept) {
+/* The biome most of `picked` share; the first seen wins a tie. A made way
+   (`wayLut`, textures.js biomeLuts) wins any block it runs through: a road
+   is a line a cell or two across that never has a block's majority, and
+   would be gone from every copy but the full one. */
+function mostCommon(biome, picked, kept, wayLut) {
+  if (wayLut) {
+    for (let i = 0; i < kept; i++) if (wayLut[biome[picked[i]]]) return biome[picked[i]];
+  }
   let best = biome[picked[0]];
   let bestVotes = 0;
   for (let i = 0; i < kept; i++) {
@@ -73,13 +79,15 @@ function mostCommon(biome, picked, kept) {
    winning side:
      level  -- the highest, so peaks and ridges keep their height;
      smooth -- the mean, so the shading slope stays the real surface's;
-     biome  -- the most common, first seen winning a tie. */
-export function halveWindow(win, waterLut) {
+     biome  -- the most common, first seen winning a tie; a road, if one
+               runs through it. */
+export function halveWindow(win, waterLut, wayLut = null) {
   const { width, height, level, smooth, biome } = win;
   const outWidth = Math.ceil(width / 2);
   const outHeight = Math.ceil(height / 2);
   const out = {
-    level: new Uint8Array(outWidth * outHeight),
+    // The same kind of array as the source: heights are fractional.
+    level: new level.constructor(outWidth * outHeight),
     smooth: new Uint8Array(outWidth * outHeight),
     biome: new Uint8Array(outWidth * outHeight),
   };
@@ -90,7 +98,7 @@ export function halveWindow(win, waterLut) {
     for (let x = 0; x < outWidth; x++) {
       const count = blockCells(width, height, x, y, children);
       const kept = winningSide(biome, waterLut, children, count, picked);
-      let top = 0;
+      let top = -Infinity;
       let sum = 0;
       for (let i = 0; i < kept; i++) {
         top = Math.max(top, level[picked[i]]);
@@ -99,18 +107,18 @@ export function halveWindow(win, waterLut) {
       const index = y * outWidth + x;
       out.level[index] = top;
       out.smooth[index] = Math.round(sum / kept);
-      out.biome[index] = mostCommon(biome, picked, kept);
+      out.biome[index] = mostCommon(biome, picked, kept, wayLut);
     }
   }
   return { ...win, ...out, width: outWidth, height: outHeight, step: win.step * 2 };
 }
 
 /* The full window first, then each halving of it, down to COARSEST_CELLS. */
-export function buildPyramid(win, waterLut, coarsest = COARSEST_CELLS) {
+export function buildPyramid(win, waterLut, coarsest = COARSEST_CELLS, wayLut = null) {
   const pyramid = [win];
   let last = win;
   while (Math.max(last.width, last.height) > coarsest) {
-    last = halveWindow(last, waterLut);
+    last = halveWindow(last, waterLut, wayLut);
     pyramid.push(last);
   }
   return pyramid;

@@ -39,7 +39,7 @@
 export function regionBoundarySegments(region, level, width, height) {
   const segments = [];
   const push = (x0, y0, x1, y1, a, b) => {
-    const z = Math.max(level[a], level[b]);
+    const z = Math.max(level[a], level[b], 0);
     segments.push(x0, y0, z, x1, y1, z);
   };
   for (let y = 0; y < height; y++) {

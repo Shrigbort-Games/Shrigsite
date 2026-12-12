@@ -23,20 +23,39 @@ export const BACKGROUND = 0x05100f;
    backing pixel and nearest-neighbour picks one of several at random, which
    reads as noise; pixelScaleFor raises the scale as the smallest thing that
    has to stay legible shrinks on screen. */
-export const PIXEL_SCALE = 1 / 3;
+export const PIXEL_SCALE = 1 / 4;
 
 /* The scales the map steps through, chunkiest first, each with the smallest
    on-screen feature size (CSS pixels) it is still used at. Steps rather than
    a continuous scale: every change reallocates the backing store, and a
    ratio drifting with every wheel tick would shimmer. A backing pixel is
-   three CSS pixels at the chunkiest, between the first two and a later
-   four that read as too coarse, and each feature size is set so a block
-   still spans the same two backing pixels at every step. */
+   four CSS pixels at the chunkiest, then three, then two (user, 2026-12-07:
+   the earlier three, two and one and a half read slightly too smooth), and
+   each feature size is set so a block still spans the same
+   two backing pixels at every step. */
 const SCALE_STEPS = [
-  { scale: PIXEL_SCALE, minFeature: 6 },
-  { scale: 0.5, minFeature: 4 },
-  { scale: 2 / 3, minFeature: 0 },
+  { scale: PIXEL_SCALE, minFeature: 8 },
+  { scale: 1 / 3, minFeature: 6 },
+  { scale: 0.5, minFeature: 0 },
 ];
+/* How many picture pixels each coarse pixel is drawn from, across and down,
+   at pixel scale `scale`: one per CSS pixel, so the picture is drawn at
+   about the canvas's CSS resolution at every step (4 at the chunkiest, then
+   3, then 2). The present pass shows each coarse pixel as the average of
+   its n x n picture pixels.
+
+   Drawn at one sample a coarse pixel, a city's buildings -- a cell each,
+   under a coarse pixel when zoomed out -- were picked one at random per
+   pixel, a different one at every fraction of a degree of a turn, and the
+   city flickered while the camera rotated (user, 2026-12-07). A pan is
+   snapped to whole coarse pixels (snapToPixels) and never showed it; a turn
+   cannot be snapped. Measured on a walled city at the 0.5 step, the share of
+   its pixels changing sharply per 0.2-degree turn: 40% at one sample, 25%
+   at 2 x 2, 16% at 4 x 4; at the 1/4 step, 27% at one sample and 11% at
+   4 x 4, the street pattern's moire gone. */
+export function supersampleFor(scale) {
+  return Math.max(1, Math.round(1 / scale));
+}
 // How far past a threshold the feature size has to go before the scale
 // moves off its current step, so a zoom resting on a threshold holds still.
 const HYSTERESIS = 0.15;
@@ -59,6 +78,8 @@ export function pixelScaleFor(featurePixels, current = PIXEL_SCALE) {
    each looks up the coarse pixel it falls in, nearest-neighbour unless
    uSmooth (a smooth enlargement; nothing asks for it now -- the CRT's
    softness is the game window's, over the whole frame, shell/screen/).
+   A coarse pixel's colour is the average of the uSupersample x uSupersample
+   picture pixels it was drawn from (supersampleFor).
    uOffset slides the picture by the fraction of a coarse pixel the camera
    was snapped by (snapToPixels in camera.js), in CSS pixels with y downward. */
 const PRESENT_VERTEX = /* glsl */`
@@ -74,12 +95,23 @@ uniform vec2 uOffset;
 uniform float uScale;
 uniform float uRatio;
 uniform bool uSmooth;
+uniform int uSupersample;
 out vec4 fragColor;
 void main() {
+  float per = float(uSupersample);
+  vec2 coarseSize = uPictureSize / per;
   vec2 fromCentre = gl_FragCoord.xy / uRatio - uCanvasSize * 0.5;
-  vec2 texel = uPictureSize * 0.5 + (fromCentre + vec2(uOffset.x, -uOffset.y)) * uScale;
-  if (!uSmooth) texel = floor(texel) + 0.5;
-  fragColor = texture(uPicture, texel / uPictureSize);
+  vec2 texel = coarseSize * 0.5 + (fromCentre + vec2(uOffset.x, -uOffset.y)) * uScale;
+  if (uSmooth) {
+    fragColor = texture(uPicture, texel / coarseSize);
+    return;
+  }
+  ivec2 first = ivec2(floor(texel)) * uSupersample;
+  vec4 sum = vec4(0.0);
+  for (int y = 0; y < uSupersample; y++) {
+    for (int x = 0; x < uSupersample; x++) sum += texelFetch(uPicture, first + ivec2(x, y), 0);
+  }
+  fragColor = sum / (per * per);
 }
 `;
 
@@ -90,12 +122,21 @@ void main() {
    stored as sRGB too and encoded a second time by the hardware, so its
    storage is named plainly as RGBA8. The raw shaders (terrain, sea, borders)
    write their colours as they are either way. */
+function depthStencilTexture() {
+  const texture = new THREE.DepthTexture(1, 1, THREE.UnsignedInt248Type);
+  texture.format = THREE.DepthStencilFormat;
+  return texture;
+}
+
 function pictureTarget(depth = true) {
   const target = new THREE.WebGLRenderTarget(1, 1, {
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: depth,
+    // A stencil with the depth: the sky's shade marks each pixel it has
+    // tinted so none is tinted twice (weather-layer.js createSky).
+    stencilBuffer: depth,
     // A depth a pixel that a pass after the drawing can read (endFrame's
     // `after`: the volumetric fog, viewer/volumetric-fog.js).
-    depthTexture: depth ? new THREE.DepthTexture(1, 1) : undefined,
+    depthTexture: depth ? depthStencilTexture() : undefined,
   });
   target.isXRRenderTarget = true;
   target.texture.colorSpace = THREE.SRGBColorSpace;
@@ -127,8 +168,9 @@ export function createGfx(canvas, onResize) {
   const size = { width: 1, height: 1 };
   let pixelScale = PIXEL_SCALE;
 
-  /* The map is drawn coarse into `picture`, not onto the canvas, and
-     present() enlarges it. The picture is one coarse pixel wider than the
+  /* The map is drawn into `picture`, not onto the canvas, and present()
+     shows it in coarse pixels, each the average of the n x n picture pixels
+     it covers (supersampleFor). The picture is one coarse pixel wider than the
      canvas on every side, so sliding it by the snap offset never shows an
      edge; drawSize is how much it covers, in CSS pixels, for the camera's
      frustum and anything else sized in screen pixels. The canvas itself
@@ -141,11 +183,24 @@ export function createGfx(canvas, onResize) {
   const drawSize = { width: 1, height: 1 };
   const present = presenter();
 
+  // Each target says how many of its pixels make a coarse one, for present()
+  // and for a pass that sizes things in coarse pixels from the target it
+  // draws into (local/city.scene.js shiftedMaterial).
+  function sizeTarget(target) {
+    const per = supersampleFor(pixelScale);
+    target.setSize(coarse.width * per, coarse.height * per);
+    target.texture.userData.supersample = per;
+  }
+
+  // The picture's size in coarse pixels.
+  const coarse = { width: 1, height: 1 };
   function sizePicture() {
     const width = Math.ceil(size.width * pixelScale) + 2;
     const height = Math.ceil(size.height * pixelScale) + 2;
-    picture.setSize(width, height);
-    afterPicture?.setSize(width, height);
+    coarse.width = width;
+    coarse.height = height;
+    sizeTarget(picture);
+    if (afterPicture) sizeTarget(afterPicture);
     drawSize.width = width / pixelScale;
     drawSize.height = height / pixelScale;
   }
@@ -182,7 +237,7 @@ export function createGfx(canvas, onResize) {
     if (after) {
       if (!afterPicture) {
         afterPicture = pictureTarget(false);
-        afterPicture.setSize(picture.width, picture.height);
+        sizeTarget(afterPicture);
       }
       renderer.setRenderTarget(afterPicture);
       after(renderer, picture, afterPicture);
@@ -204,7 +259,11 @@ export function createGfx(canvas, onResize) {
 
   return {
     renderer, scene, camera, size, drawSize, canvas, resize, setPixelScale, beginFrame, endFrame,
+    // Coarse pixels per CSS pixel: the grid the map reads in and snaps to.
     get pixelScale() { return pixelScale; },
+    // Picture pixels per CSS pixel, for anything drawn a set number of
+    // picture pixels across (gl_PointSize): the coarse scale, supersampled.
+    get drawScale() { return pixelScale * supersampleFor(pixelScale); },
   };
 }
 
@@ -224,6 +283,7 @@ function presenter() {
       uScale: { value: 1 },
       uRatio: { value: 1 },
       uSmooth: { value: false },
+      uSupersample: { value: 1 },
     },
     depthTest: false,
     depthWrite: false,
@@ -243,6 +303,7 @@ function presenter() {
     uniforms.uScale.value = scale;
     uniforms.uRatio.value = ratio;
     uniforms.uSmooth.value = !!smooth;
+    uniforms.uSupersample.value = picture.texture.userData.supersample || 1;
     renderer.render(scene, camera);
   };
 }

@@ -37,7 +37,7 @@ ENTRY = "js/viewer/main.js"
 STATIC_EXTRA = ["js/title-ocean.js", "js/title-banner.js",   # the start screen, for the homepage's hero
                 "js/chat/names.js",                       # names marked in the homepage's log window
                 "css/chat.css", "css/game.css", "css/dungeon.css", "css/fonts.css",
-                "font/ShareTechMono-Regular.ttf"]
+                "font/ShareTechMono-Regular.ttf", "font/ShareTechMono-TallX.ttf"]
 IMPORT = re.compile(r"""(?:import|export)[^;]*?from\s*["']([^"']+)["']"""
                     r"""|import\(\s*["']([^"']+)["']|new URL\(\s*["']([^"']+)["']""")
 
@@ -102,8 +102,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--server", default="http://127.0.0.1:5199")
     parser.add_argument("--aos2", default=os.path.join(os.path.dirname(SITE), "AOS2"))
-    parser.add_argument("--cx", type=int, default=4150, help="world x at the piece's centre (default: around Zourbylais)")
-    parser.add_argument("--cy", type=int, default=3430, help="world y at the piece's centre")
+    parser.add_argument("--cx", type=int, default=2632, help="world x at the piece's centre (default: around Hagdaer Hollow)")
+    parser.add_argument("--cy", type=int, default=2907, help="world y at the piece's centre")
     parser.add_argument("--step", type=int, default=2, help="world units per cell")
     parser.add_argument("--cells", type=int, default=768, help="cells a side (even)")
     parser.add_argument("--code-only", action="store_true", help="only re-copy the viewer code")

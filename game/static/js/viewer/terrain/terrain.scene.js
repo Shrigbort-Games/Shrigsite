@@ -1,32 +1,36 @@
-/* The world-map scene: terrain as a GPU heightfield.
+/* The world-map scene: terrain as one continuous surface.
 
    The whole map, loaded once (window-loader.js), plus coarser copies of it
    for zooming out (lod.js). Exactly one copy is drawn per frame, picked by
-   how big a block is on screen (setDetail). Under it the sea quad, over it
-   the cloud wall, all in one depth buffer -- only one terrain is ever drawn,
-   so there is nothing to fight it for the same ground. */
+   how big a cell is on screen (setDetail). Under it the sea quad, over it
+   the cloud wall, all in one depth buffer. */
 import * as THREE from "../../vendor/three/three.module.min.js";
 import { TERRAIN_VERTEX, TERRAIN_FRAGMENT, SEA_VERTEX, SEA_FRAGMENT, tealFilter } from "./terrain.glsl.js";
-import { createChunks, refreshChunkBounds } from "./blocks.js";
-import { createPlaneTexture, uploadPlane } from "./textures.js";
+import { createSurfaceChunks, refreshSurfaceBounds } from "./mesh.js";
+import { createPlaneTexture, createFloatPlaneTexture, uploadPlane } from "./textures.js";
 import { heightPerLevel } from "../core/vertical-scale.js";
 import { createCloudWall, createFogOfWar } from "./clouds.js";
 import { buildPyramid, pickDetail } from "./lod.js";
+import { createSky } from "./sky.js";
+import { GULLY_WAVE } from "./levelize.js";
 
 /* How far past the map the sea reaches, in map spans, each way from the
    map's centre. The camera's target is always inside the map, its pitch
    never drops under MIN_PITCH (camera.js) and its zoom-out stops at
    MAX_FRAMED_SPANS (main.js), so this is what it takes for the quad to fill
-   the frame at every pose the viewer allows -- past that the clear colour
-   would show, and there is nothing else out there to draw. */
+   the frame at every pose the viewer allows. */
 const SEA_SPANS = 8;
 
-function createLayer(paletteTexture, daylight) {
+/* The sea's surface: a hair over height 0, so the map's flat water and the
+   quad never fight the ground beneath them. */
+const seaHeight = (win) => heightPerLevel(win) * 0.02;
+
+function createLayer(paletteTexture, daylight, seaColor, oceanCode, flat) {
   const uniforms = {
     uDaylight: daylight,
+    uFlat: flat,
     uTealFilter: tealFilter,
-    uLevel: { value: createPlaneTexture(1, 1) },
-    uSmooth: { value: createPlaneTexture(1, 1) },
+    uLevel: { value: createFloatPlaneTexture(1, 1) },
     uBiome: { value: createPlaneTexture(1, 1) },
     uPalette: { value: paletteTexture },
     uGridSize: { value: new THREE.Vector2(1, 1) },
@@ -36,6 +40,15 @@ function createLayer(paletteTexture, daylight) {
     uHeightPerLevel: { value: 1 },
     uLevels: { value: 4 },
     uWaterBias: { value: 0 },
+    uDeep: { value: 6 },
+    uGullyStart: { value: 4 },
+    // The gully depth plane, always the full window's: the coarse copies
+    // draw the same gullies as the full map.
+    uRough: { value: createFloatPlaneTexture(1, 1) },
+    uRoughSize: { value: new THREE.Vector2(1, 1) },
+    uRoughStep: { value: 1 },
+    uSeaColor: { value: seaColor },
+    uOceanCode: { value: oceanCode },
   };
   const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -48,46 +61,21 @@ function createLayer(paletteTexture, daylight) {
   return { group, material, uniforms, chunks: [], cells: 0, loaded: false };
 }
 
-const NEIGHBOURS = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
-
-/* Open ocean: an ocean cell at sea level whose eight neighbours are too.
-   The sea quad under the map draws exactly this surface -- same colour,
-   same ripples, same marks (WATER_LOOK in terrain.glsl.js) -- and such a
-   cell has no wall anyone can see, so drawing it as a block is ten
-   triangles spent on nothing. Most of a map is this: 78% of a 2048 map's
-   cells, measured, and the terrain pass's cost follows its triangle count.
-   Off the window's edge counts as ocean, the way the sea quad does. */
-function openOcean(win, oceanCode) {
-  const { width, height, biome, level } = win;
-  const skip = new Uint8Array(width * height);
-  if (oceanCode < 0) return skip;
-  const outside = (x, y) => x < 0 || y < 0 || x >= width || y >= height;
-  const ocean = (x, y) => outside(x, y)
-    || (biome[y * width + x] === oceanCode && level[y * width + x] === 0);
-  const ringIsOcean = (x, y) => NEIGHBOURS.every(([dx, dy]) => ocean(x + dx, y + dy));
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (ocean(x, y) && ringIsOcean(x, y)) skip[y * width + x] = 1;
-    }
-  }
-  return skip;
-}
-
-/* Swap in a decoded window: three texture uploads and a chunk rebuild.
-   The rebuild runs every time because which cells are open ocean depends
-   on the window's contents, not just its size -- and a window is loaded
-   once per map (window-loader.js), so this is not a per-frame cost. */
-function setWindow(layer, win, oceanCode) {
+/* Swap in a decoded window: texture uploads and a chunk rebuild. The
+   rebuild runs every time because which quads are open sea depends on the
+   window's contents -- and a window is loaded once per map, so this is not
+   a per-frame cost. */
+function setWindow(layer, win, full) {
   const levelHeight = heightPerLevel(win);
+  const seaZ = seaHeight(win);
   for (const chunk of layer.chunks) {
     layer.group.remove(chunk);
     chunk.geometry.dispose();
   }
-  layer.chunks = createChunks(win.width, layer.material, openOcean(win, oceanCode));
+  layer.chunks = createSurfaceChunks(win, layer.material);
   for (const chunk of layer.chunks) layer.group.add(chunk);
   layer.cells = win.width;
   uploadPlane(layer.uniforms.uLevel.value, win.level, win.width, win.height);
-  uploadPlane(layer.uniforms.uSmooth.value, win.smooth, win.width, win.height);
   uploadPlane(layer.uniforms.uBiome.value, win.biome, win.width, win.height);
   layer.uniforms.uGridSize.value.set(win.width, win.height);
   layer.uniforms.uWorldSize.value.set(win.worldWidth, win.worldHeight);
@@ -95,14 +83,15 @@ function setWindow(layer, win, oceanCode) {
   layer.uniforms.uStep.value = win.step;
   layer.uniforms.uHeightPerLevel.value = levelHeight;
   layer.uniforms.uLevels.value = win.levels;
-  layer.uniforms.uWaterBias.value = levelHeight * 0.02;
-
-  for (const chunk of layer.chunks) {
-    refreshChunkBounds(chunk, {
-      originX: win.originX, originY: win.originY, step: win.step,
-      level: win.level, gridWidth: win.width, gridHeight: win.height, levelHeight,
-    });
+  layer.uniforms.uWaterBias.value = seaZ;
+  layer.uniforms.uDeep.value = (win.deep ?? 6 / levelHeight) * levelHeight;
+  layer.uniforms.uGullyStart.value = GULLY_WAVE;
+  if (full.rough) {
+    uploadPlane(layer.uniforms.uRough.value, full.rough, full.width, full.height);
+    layer.uniforms.uRoughSize.value.set(full.width, full.height);
+    layer.uniforms.uRoughStep.value = full.step;
   }
+  for (const chunk of layer.chunks) refreshSurfaceBounds(chunk, win, levelHeight, seaZ);
   layer.loaded = true;
 }
 
@@ -150,8 +139,8 @@ function disposeLayer(layer) {
   for (const chunk of layer.chunks) chunk.geometry.dispose();
   layer.material.dispose();
   layer.uniforms.uLevel.value.dispose();
-  layer.uniforms.uSmooth.value.dispose();
   layer.uniforms.uBiome.value.dispose();
+  layer.uniforms.uRough.value.dispose();
 }
 
 function setSea(sea, win) {
@@ -160,7 +149,7 @@ function setSea(sea, win) {
   sea.mesh.position.set(win.worldWidth / 2, win.worldHeight / 2, 0);
   // The same lift the terrain gives its water (uWaterBias in setWindow), so
   // the quad and the map's ocean are one surface.
-  sea.uniforms.uSeaLevel.value = heightPerLevel(win) * 0.02;
+  sea.uniforms.uSeaLevel.value = seaHeight(win);
   sea.uniforms.uStep.value = win.step;
   sea.loaded = true;
 }
@@ -171,13 +160,20 @@ export function createTerrainScene(paletteTexture, oceanColor, oceanCode = -1) {
   // One uniform object shared by all three materials, so the hour is set
   // once and terrain, sea and clouds can never be lit for different times.
   const daylight = { value: new THREE.Vector3(1, 1, 1) };
+  // Every layer drawn flat or not (setFlat), shared as the hour is.
+  const flat = { value: new THREE.Vector2(0, 0) };
   // layers[0] is the full window, each one after it half as fine.
   const layers = [];
   // The window each layer draws, layers[i] from copies[i] (drawnWindow).
   let copies = [];
   let shown = 0;
   const sea = createSea(oceanColor, daylight, paletteTexture, oceanCode);
+  // The ocean's colour as the sea quad has it, so the map's deep water is
+  // the same bytes.
+  const seaColor = sea.uniforms.uSeaColor.value;
   const clouds = createCloudWall(daylight);
+  // Only an eye on the ground sees it (render below).
+  const sky = createSky(daylight);
   // Cloud over unexplored ground, drawn while the setting is on.
   const fog = createFogOfWar(daylight);
   let fogChunk = 0;
@@ -202,9 +198,9 @@ export function createTerrainScene(paletteTexture, oceanColor, oceanCode = -1) {
     setWindow(win) {
       // Without the water table there is no telling coast from land, so
       // the map is drawn at full detail only.
-      const pyramid = win.waterLut ? buildPyramid(win, win.waterLut) : [win];
+      const pyramid = win.waterLut ? buildPyramid(win, win.waterLut, undefined, win.wayLut) : [win];
       while (layers.length < pyramid.length) {
-        const layer = createLayer(paletteTexture, daylight);
+        const layer = createLayer(paletteTexture, daylight, seaColor, oceanCode, flat);
         layers.push(layer);
         terrainScene.add(layer.group);
       }
@@ -213,7 +209,7 @@ export function createTerrainScene(paletteTexture, oceanColor, oceanCode = -1) {
         terrainScene.remove(layer.group);
         disposeLayer(layer);
       }
-      pyramid.forEach((copy, i) => setWindow(layers[i], copy, oceanCode));
+      pyramid.forEach((copy, i) => setWindow(layers[i], copy, win));
       copies = pyramid;
       show(shown);
       setSea(sea, win);
@@ -246,12 +242,21 @@ export function createTerrainScene(paletteTexture, oceanColor, oceanCode = -1) {
     setDetail(cellPixels) {
       if (layers.length) show(pickDetail(cellPixels, layers.length));
     },
+    /* Draw the ground flat at `height` (world units), or as it is for null:
+       the world behind a local map (main.js drawWorldBehind), whose plan is
+       flat, so a hill under it does not slide about as the map turns. */
+    setFlat(height) {
+      flat.value.set(height === null ? 0 : 1, height ?? 0);
+    },
     /* The hour's light as [r, g, b] multipliers, 1 at noon. */
     setDaylight([r, g, b]) {
       daylight.value.set(r, g, b);
     },
     render(renderer, camera) {
       if (!layers[0]?.loaded) return;
+      // The map from above looks down at the sea; only a perspective eye
+      // (core/first-person.js) has a horizon to see the sky over.
+      if (camera.isPerspectiveCamera) sky.render(renderer, camera);
       renderer.render(sea.scene, camera);
       renderer.render(terrainScene, camera);
       clouds.render(renderer, camera);
@@ -261,12 +266,13 @@ export function createTerrainScene(paletteTexture, oceanColor, oceanCode = -1) {
        actually looks like, for anything that has to stand on it. */
     drawnWindow: () => copies[shown] ?? null,
     cloudBlocks: () => clouds.count,
-    drawnChunks: () => layers[shown]?.chunks.filter((chunk) => chunk.visible).length ?? 0,
+    drawnChunks: () => layers[shown]?.chunks.length ?? 0,
     /* Which copy is drawn (0 = full detail) and its step, for tools. */
     detail: () => ({ copy: shown, copies: layers.length, step: layers[shown]?.uniforms.uStep.value }),
     dispose() {
       clouds.dispose();
       fog.dispose();
+      sky.dispose();
       sea.mesh.geometry.dispose();
       sea.material.dispose();
       for (const layer of layers) disposeLayer(layer);

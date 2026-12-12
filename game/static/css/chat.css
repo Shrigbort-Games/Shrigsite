@@ -30,37 +30,44 @@
    The announcement colours at the end are much brighter than the rest on
    purpose: they are only ever used on a title line, and this face's strokes
    are one pixel wide, so a title has very little ink with which to look lit. */
-/* TERMINAL GREEN (branch dungeon-synth-ui): green phosphor on black glass.
-   Nothing behind the text is tinted -- the page, the panes and the wells
-   are all black -- and the frames are hairlines, so the only light on the
+/* TERMINAL TEAL: green-blue phosphor on black glass; the page, the
+   panes and the wells are all black. The frames are hairlines, so the only light on the
    screen is the lettering and the rules. Signal colours are greens of
-   different brightness and tint (lime for warnings, near-white for danger)
+   different brightness and tint (phosphor green for warnings and names, near-white for danger)
    so they still read apart. Ornament lives in dungeon.css in --ink.
-   The old teal values, to revert:
+   The old terminal-green values, to revert:
+     --line/--ink #62a885 --text/--readout #89e9ae
+     --muted #66c88d --accent #5dffa6 --dim #489466 --pending/--hint #8affd8
+     --ink-hi/--matrix #7dffb8 --bright #e2fff0 --bezel-hi #06140d
+   The older teal values:
      --bg #000000 --panel #010b0c --panel-2 #000709 --line #7fb0b2
-     --text #a8d4d2 --muted #76a7a5 --accent #45c8c3 --dim #4f7a78 */
+     --text #a8d4d2 --muted #76a7a5 --accent #45c8c3 --dim #4f7a78
+   The cyan text greens replaced (same OKLCH lightness, hue of --accent):
+     --text/--readout #86e3e7 --muted #62c2c6 --dim #458f92 */
 :root {
-  --bg: #000000; --panel: #000000; --panel-2: #000000; --line: #3b6b55; --text: #86e3e7;
-  --muted: #62c2c6; --accent: #5dffa6; --warn: #d2ff6a; --bad: #eafff2;
-  --dim: #458f92; --pending: #8affd8; --readout: #86e3e7; --facts: #a6ff7a;
-  /* A status's mark on a fight card: a yellower green for a boon, a redder one against. */
-  --boon: #c4f25a; --bane: #e8935f;
+  --bg: #000000; --panel: #000000; --panel-2: #000000; --line: #43968b; --text: #9fd3d0;
+  --muted: #74b3ae; --accent: #6cd9cc; --warn: #5fff8f; --bad: #cfe6f0;
+  --dim: #4b8580; --pending: #94e2da; --readout: #9fd3d0; --facts: #8dffb4;
+  /* A status's mark on a fight card: phosphor green for a boon, a redder one against. */
+  --boon: #7dff9a; --bane: #e8935f;
   /* The colours above as channels, for the washes written rgba(var(--x-rgb), a). */
-  --accent-rgb: 93, 255, 166; --line-rgb: 59, 107, 85; --well-rgb: 0, 0, 0;
-  --readout-rgb: 134, 227, 231; --bad-rgb: 234, 255, 242;
+  --accent-rgb: 108, 217, 204; --line-rgb: 67, 150, 139; --well-rgb: 0, 0, 0;
+  --readout-rgb: 159, 211, 208; --bad-rgb: 207, 230, 240;
   /* The brightest thing on the page: a name, a number. */
-  --bright: #e2fff0;
+  --bright: #c4e2ec;
   /* Ornament: the frames' ink. */
-  --ink: #457d62; --ink-hi: #7dffb8; --ink-rgb: 69, 125, 98;
-  /* The three dark surfaces: black, so nothing behind the text is coloured. */
-  --bezel: #000000; --bezel-hi: #06140d; --bezel-lo: #000000;
-  --glow: rgba(93, 255, 166, .30); --glow-amber: rgba(196, 255, 176, .28);
+  --ink: #43968b; --ink-hi: #7fd6cb; --ink-rgb: 67, 150, 139;
+  /* The dark surfaces: all black, so nothing behind the text is coloured. */
+  --bezel: #000000; --bezel-hi: #000000; --bezel-lo: #000000;
+  --glow: rgba(108, 217, 204, .30); --glow-amber: rgba(170, 236, 230, .28);
   --radius: 0;
   /* The one width of every frame, border and rule on the page. */
-  --rule: 4px;
+  --rule: 3px;
+  /* The walls between the major panes (sheet, story, pack, map): double. */
+  --wall: calc(var(--rule) * 2);
   /* Indicators (chips, the lamps) keep the thinner stroke. */
   --chip-rule: 2px;
-  --matrix: #7dffb8; --alarm: #eafff2; --hint: #8affd8;
+  --matrix: #7fd6cb; --alarm: #cfe6f0; --hint: #94e2da;
 }
 
 /* --- chat --- */
@@ -86,10 +93,19 @@
    ITSELF -- a place, a fight, a round (announce), an alert (error), a die
    (system), the echo of what was typed (muted) -- stays centred as a title. */
 .line.dialogue, .line.speech, .line.info, .line.pending, .line.streaming { text-align: left; }
-.line.dialogue { color: var(--text); }
+/* Narration, the centre of the page: a whitish blue, set apart from the
+   green interface around it. */
+.line.dialogue { color: #c2dfe8; }
 /* People's full names in the log (static/js/chat/names.js), when the Display
    setting is on. Off, the span is plain text. */
 :root[data-npc-names="on"] .npc-name { color: var(--bright); }
+/* Any other mark (static/js/chat/highlight.js): its rule's style, carried
+   as custom properties on the span. */
+:root[data-npc-names="on"] .hl {
+  color: var(--hl-color, var(--bright));
+  font-weight: var(--hl-weight, inherit);
+  text-decoration: var(--hl-decoration, none);
+}
 /* A line somebody actually said -- "Gornum: A challenge, you say?" -- in the
    same green as the console's own title, so speech stands out from the
    narration wrapped around it. */
@@ -226,7 +242,15 @@ code { font: inherit; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   color: var(--accent); font-weight: bold;
 }
-.ic-power-name .chip { font-weight: normal; }
+/* How it fires and how many uses are left are labels, not buttons: plain dim
+   words with no box, so the boxed Use button (.ic-use) is the only thing
+   there that looks pressable (user, 2026-12-07: "USE IT" read as one). */
+.ic-power-name .chip {
+  font-weight: normal; border: none; padding: 0; background: none;
+  text-transform: none; letter-spacing: 0; color: var(--dim);
+}
+.ic-power-name .chip + .chip::before { content: "· "; }
+.ic-power-name .chip-wonder { color: var(--readout); }
 /* In a card a chip may break onto a second line: "2 of 2 left until a long
    rest" ran out of a narrow pane's card rather than wrapping. */
 .item-card .chip { white-space: normal; max-width: 100%; overflow-wrap: anywhere; box-sizing: border-box; }
@@ -238,7 +262,7 @@ code { font: inherit; }
 }
 .ic-limits dt { color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
 .ic-limits dd { color: var(--muted); }
-.ic-ready { display: flex; align-items: center; gap: 10px; color: var(--bright); cursor: pointer; }
+.ic-ready { display: flex; align-items: center; gap: 10px; color: var(--bright); cursor: pointer; user-select: none; }
 /* The box drawn like a chip: a square outline that lights teal on hover and,
    ticked, holds a solid teal square inset from its edge. */
 .ic-ready input {
@@ -246,13 +270,22 @@ code { font: inherit; }
   width: 24px; height: 24px; margin: 0; border-radius: 2px; cursor: pointer;
   border: var(--chip-rule) solid var(--line); background: var(--panel-2);
 }
-.ic-ready input:hover:not(:disabled), .ic-ready input:focus-visible { border-color: var(--accent); outline: none; }
+.ic-ready input:hover:not([aria-disabled="true"]), .ic-ready input:focus-visible { border-color: var(--accent); outline: none; }
 .ic-ready input:checked {
   border-color: var(--accent); background: var(--accent);
   box-shadow: inset 0 0 0 4px var(--panel-2);
 }
-.ic-ready input:disabled { opacity: .4; cursor: default; }
-.ic-ready:has(input:disabled) { cursor: default; color: var(--muted); }
+.ic-ready input[aria-disabled="true"] { opacity: .4; cursor: default; }
+.ic-ready:has(input[aria-disabled="true"]) { cursor: default; color: var(--muted); }
+/* Use, on a power that works on its holder alone: drawn as the pack's own
+   gear buttons are (.eq-act). */
+.ic-use {
+  align-self: flex-start; padding: 1px 12px; font: inherit; color: var(--accent); cursor: pointer;
+  background: rgba(var(--accent-rgb), .06); border: var(--chip-rule) solid var(--line);
+}
+.ic-use:hover:not([aria-disabled="true"]) { background: rgba(var(--accent-rgb), .18); border-color: var(--accent); }
+.ic-use:disabled { opacity: .5; cursor: wait; }
+.ic-use[aria-disabled="true"] { opacity: .4; cursor: default; }
 .ic-rule { color: var(--accent); }
 .ic-rule::before { content: "→ "; color: var(--dim); }
 /* A word the rules define, wherever a card's rules text names one: the
@@ -267,9 +300,10 @@ code { font: inherit; }
 /* What the word means, drawn by the page (static/js/chat/glossary.js) so it
    is in the UI's own font and opens the moment the pointer arrives. Pinned
    to the window, hence `fixed`: a card scrolls, and the panel hides rather
-   than follow it. */
+   than follow it. Over every window the page opens (settings 1000, the
+   game's own ask box 2000): a tip under one was drawn behind its backdrop. */
 .term-tip {
-  position: fixed; z-index: 60; max-width: 320px;
+  position: fixed; z-index: 3000; max-width: 320px;
   padding: 6px 10px;
   background: var(--panel-2); border: var(--rule) solid var(--accent); border-radius: 2px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, .5);
@@ -292,8 +326,10 @@ code { font: inherit; }
 .line.pending { color: var(--pending); }
 .line.pending::after { content: " …"; }
 /* Narration streaming in live -- a growing preview of the same text the
-   final line will show, so the cursor is the only visual difference. */
-.line.streaming::after { content: " ▍"; animation: cursor-blink 1s step-start infinite; }
+   final line will show, so the cursor is the only visual difference. Only
+   the prose gets it: the dice and rule lines shown above it while it streams
+   are finished, and each blinked a cursor of its own. */
+.line.dialogue.streaming::after { content: " ▍"; animation: cursor-blink 1s step-start infinite; }
 @keyframes cursor-blink { 50% { opacity: 0; } }
 
 /* --- announcements ---------------------------------------------------------

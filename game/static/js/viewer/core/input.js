@@ -3,7 +3,7 @@
    instead of another arm of an if. See docs/viewer-rewrite-plan.md section 3C. */
 import {
   screenDeltaToWorld, zoomAt, zoomAbout, rotateAbout,
-  tiltAbout, clampTarget, rotateAt,
+  tiltAbout, clampTarget,
 } from "./camera.js";
 import { requestDraw } from "./frame.js";
 
@@ -73,7 +73,7 @@ const DRAG_HANDLERS = {
      around it drags whatever they WERE looking at off the edge; the grabbed
      point staying put under the pointer is what makes an off-centre orbit
      feel like turning the world rather than being swung around it. */
-  rotate(context, event, dxPix, dyPix, pointer) {
+  rotate(context, event, dxPix, dyPix, pointer, drag) {
     const { camera } = context;
     // Signed so the world turns WITH the drag: grabbing the scene and
     // pulling right should carry the ground right under the pointer. The
@@ -90,8 +90,11 @@ const DRAG_HANDLERS = {
     }
     // No player pivot: orbit the surface at screen center. A cursor pivot at a
     // shallow pitch lands on ground far off in the distance, which swings the
-    // whole map around it.
-    const [cx, cy, cz] = context.orbitPivot?.() ?? [camera.targetX, camera.targetY, 0];
+    // whole map around it. Picked once per drag and held: picked afresh on
+    // every move, a hill turning in front of the pivot became the new pivot,
+    // and the view climbed onto it and stayed up there.
+    drag.pivot ??= context.orbitPivot?.() ?? [camera.targetX, camera.targetY, 0];
+    const [cx, cy, cz] = drag.pivot;
     if (spin) rotateAbout(camera, spin, cx, cy, cz);
     if (tilt) tiltAbout(camera, tilt, cx, cy, cz);
   },
@@ -104,7 +107,7 @@ const DRAG_HANDLERS = {
    which would drag every room view into the positive quadrant. */
 function clampToBounds(context) {
   const bounds = context.bounds?.();
-  if (bounds) clampTarget(context.camera, bounds.width, bounds.height);
+  if (bounds) clampTarget(context.camera, bounds.width, bounds.height, bounds.x ?? 0, bounds.y ?? 0);
 }
 
 /* Whether a key belongs to a text box rather than the map: the box focused
@@ -116,53 +119,8 @@ function isTypingTarget(event) {
   return typing(document.activeElement) || typing(event?.target);
 }
 
-/* A zoom by `factor` (over 1 is in) around the player while the view is
-   theirs, else around the ground under a canvas pixel: the wheel's rule, and
-   a pinch's. */
-function zoomBy(context, factor, xPix, yPix) {
-  context.onManualCamera?.();
-  if (context.zoomBy?.(factor)) { requestDraw(); return; }
-  // Same pivot rule as rotation: while the view is still the player's, the
-  // wheel zooms around them wherever the pointer happens to be, so a zoom
-  // after C cannot walk the view off them one notch at a time.
-  const pivot = context.cameraPivot?.();
-  if (pivot) zoomAbout(context.camera, factor, pivot[0], pivot[1], pivot[2]);
-  else zoomAt(context.camera, factor, xPix, yPix, context.size.width, context.size.height);
-  clampToBounds(context);
-  requestDraw();
-}
-
-/* A turn of the azimuth by `radians` (growing turns the picture
-   counterclockwise on screen: camera.js worldDeltaToScreen), around the
-   player while the view is theirs, else the ground under a canvas pixel: a
-   two-finger twist. */
-function spinBy(context, radians, xPix, yPix) {
-  context.onManualRotate?.();
-  context.onManualCamera?.();
-  if (!context.orbit?.(radians, 0)) {
-    const pivot = context.cameraPivot?.();
-    if (pivot) rotateAbout(context.camera, radians, pivot[0], pivot[1], pivot[2]);
-    else rotateAt(context.camera, radians, xPix, yPix, context.size.width, context.size.height);
-  }
-  requestDraw();
-}
-
 export function attachInput(canvas, context) {
-  const drag = { mode: null, x: 0, y: 0, startX: 0, startY: 0, dragging: false };
-  /* Touch: two fingers pinch to zoom and twist to turn, about the point
-     between them. A second finger ends the one-finger pan, and lifting
-     either finger ends the gesture: no jump as the other finger takes over. */
-  const touches = new Map();
-  let pinch = null;
-  const span = () => {
-    const [a, b] = [...touches.values()];
-    const rect = canvas.getBoundingClientRect();
-    return {
-      dist: Math.hypot(b.x - a.x, b.y - a.y),
-      angle: Math.atan2(b.y - a.y, b.x - a.x),
-      x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top,
-    };
-  };
+  const drag = { mode: null, x: 0, y: 0, startX: 0, startY: 0, dragging: false, pivot: null };
 
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
@@ -172,41 +130,18 @@ export function attachInput(canvas, context) {
     // the game page's chat input -- a click on the map left the input as
     // the active element and every WASD press was ignored as typing.
     canvas.focus({ preventScroll: true });
-    if (event.pointerType === "touch") {
-      touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (touches.size === 2) {
-        drag.mode = null;
-        pinch = span();
-        canvas.setPointerCapture(event.pointerId);
-        event.preventDefault();
-        return;
-      }
-      if (touches.size > 2) return;
-    }
     const mode = DRAG_BUTTONS[event.button];
     if (!mode) return;
     drag.mode = mode;
     drag.x = drag.startX = event.clientX;
     drag.y = drag.startY = event.clientY;
     drag.dragging = false;
+    drag.pivot = null;
     canvas.setPointerCapture(event.pointerId);
     event.preventDefault();
   });
 
   canvas.addEventListener("pointermove", (event) => {
-    if (touches.has(event.pointerId)) touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (pinch && touches.size === 2) {
-      const now = span();
-      if (pinch.dist > 0 && now.dist > 0) zoomBy(context, now.dist / pinch.dist, now.x, now.y);
-      let turn = now.angle - pinch.angle;
-      if (turn > Math.PI) turn -= Math.PI * 2;
-      if (turn < -Math.PI) turn += Math.PI * 2;
-      // the fingers turn clockwise on screen as their angle grows (y down);
-      // the picture follows them, so the azimuth turns the other way
-      if (turn) spinBy(context, -turn, now.x, now.y);
-      pinch = now;
-      return;
-    }
     if (!drag.mode) return;
     if (!drag.dragging) {
       if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_SLOP_PX) return;
@@ -227,23 +162,31 @@ export function attachInput(canvas, context) {
     drag.y = event.clientY;
     const rect = canvas.getBoundingClientRect();
     DRAG_HANDLERS[drag.mode](context, event, dxPix, dyPix,
-      { x: event.clientX - rect.left, y: event.clientY - rect.top });
+      { x: event.clientX - rect.left, y: event.clientY - rect.top }, drag);
     requestDraw();
   });
 
-  const endDrag = (event) => {
-    drag.mode = null;
-    touches.delete(event.pointerId);
-    if (touches.size < 2) pinch = null;
-  };
+  const endDrag = () => { drag.mode = null; };
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);
 
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
+    context.onManualCamera?.();
     const rect = canvas.getBoundingClientRect();
-    zoomBy(context, Math.exp(-event.deltaY * ZOOM_PER_WHEEL_UNIT),
-      event.clientX - rect.left, event.clientY - rect.top);
+    const factor = Math.exp(-event.deltaY * ZOOM_PER_WHEEL_UNIT);
+    if (context.zoomBy?.(factor)) { requestDraw(); return; }
+    // Same pivot rule as rotation: while the view is still the player's, the
+    // wheel zooms around them wherever the pointer happens to be, so a zoom
+    // after C cannot walk the view off them one notch at a time.
+    const pivot = context.cameraPivot?.() ?? context.zoomCentre?.();
+    if (pivot) zoomAbout(context.camera, factor, pivot[0], pivot[1], pivot[2]);
+    else {
+      zoomAt(context.camera, factor, event.clientX - rect.left, event.clientY - rect.top,
+        context.size.width, context.size.height);
+    }
+    clampToBounds(context);
+    requestDraw();
   }, { passive: false });
 
   window.addEventListener("keydown", (event) => {

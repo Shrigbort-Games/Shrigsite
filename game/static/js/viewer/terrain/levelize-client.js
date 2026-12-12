@@ -28,10 +28,10 @@ function ensureWorker() {
   try {
     worker = new Worker(new URL("./levelize.worker.js", import.meta.url), { type: "module" });
     worker.onmessage = (event) => {
-      const { token, level, smooth, biome, levels } = event.data;
+      const { token, level, smooth, rough, biome, levels, deep } = event.data;
       pending.get(token)?.({
-        level: new Uint8Array(level), smooth: new Uint8Array(smooth),
-        biome: new Uint8Array(biome), levels,
+        level: new Float32Array(level), smooth: new Uint8Array(smooth), rough: new Float32Array(rough),
+        biome: new Uint8Array(biome), levels, deep,
       });
       pending.delete(token);
     };
@@ -45,8 +45,8 @@ function ensureWorker() {
 export function levelizeAsync(payload) {
   const active = ensureWorker();
   if (!active) {
-    const { level, smooth, levels } = levelize(payload);
-    return Promise.resolve({ level, smooth, biome: payload.biome, levels });
+    const { level, smooth, rough, levels, deep } = levelize(payload);
+    return Promise.resolve({ level, smooth, rough, biome: payload.biome, levels, deep });
   }
   const token = nextToken++;
   return new Promise((resolve) => {
@@ -60,7 +60,12 @@ export function levelizeAsync(payload) {
         height: payload.height,
         waterLut: payload.waterLut.buffer.slice(0),
         seaLevelLut: payload.seaLevelLut.buffer.slice(0),
+        reliefLut: payload.reliefLut ? payload.reliefLut.buffer.slice(0) : null,
         isoHeight: payload.isoHeight,
+        originX: payload.originX,
+        originY: payload.originY,
+        step: payload.step,
+        levelHeight: payload.levelHeight,
       },
       [payload.elevation.buffer, payload.biome.buffer],
     );

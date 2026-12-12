@@ -1,21 +1,10 @@
-/* Shaders for the terrain heightfield.
-
-   One instance per terrain cell, drawn as a five-faced box (top plus four
-   walls, no floor). The vertex shader reads the cell's own level and each
-   wall's neighbour level out of a texture and displaces the box to match, so
-   a window swap is two texture uploads rather than a mesh rebuild.
-
-   A wall whose neighbour sits at the same level gets a zero drop and
-   collapses to a zero-area quad, which the rasterizer discards for free.
-   That is what makes the old renderer's greedy rectangle merge and its
-   per-edge run-length decomposition (edgeSegments) unnecessary: with one
-   instance per cell, an edge only ever borders a single neighbour.
+/* Shaders for the terrain surface, the sea past the map's edge, and the
+   lighting and grading every world shader shares.
 
    All lighting is world-fixed. A single sun sits in the west-north-west at
-   about 45 degrees, so a west-facing cliff is the bright one and an
-   east-facing cliff the shadowed one at every azimuth -- face shade comes
-   from the world-space face normal, which is a per-face constant, so the
-   camera angle never enters it. */
+   about 45 degrees, so a west-facing slope is the bright one and an
+   east-facing slope the shadowed one at every azimuth -- shade comes from
+   the world-space surface normal, so the camera angle never enters it. */
 
 // faceId: 0 = top, 1 = -Y, 2 = +X, 3 = +Y, 4 = -X.
 export const FACE_TABLES = /* glsl */`
@@ -76,33 +65,43 @@ vec3 faceLight(vec3 normal) {
 
 /* What open water looks like, for every shader that draws some.
 
-   Two do: the terrain draws the map's ocean, lake and river cells, and the
-   sea plane draws the water that continues past the map's edge. The two meet
+   Two do: the terrain draws the map's sea, lakes and rivers, and the sea
+   plane draws the water that continues past the map's edge. The two meet
    along the map's boundary, coplanar and edge to edge, so they have to agree
-   exactly on the colour of a flat lit water surface and on the ripple marks
+   exactly on the colour of a flat lit water surface and on the glints
    scattered over it -- one definition, spliced into both, is what makes that
-   boundary impossible to find. */
+   boundary impossible to find. Glints are a function of world position, so
+   both draw the same ones in the same places. */
 const WATER_LOOK = /* glsl */`
 const vec3 WATER_TINT = vec3(0.92, 1.00, 1.14);
 const float WATER_SKY = 0.07;
-const float RIPPLE_FOAM = 0.22;
-const float RIPPLE_RUN = 3.0;
-const float RIPPLE_DENSITY = 0.055;
+const float RIPPLE_FOAM = 0.2;
 
-// Open-water ripples: a sparse scatter of short horizontal dashes, keyed off
-// a hash of the cell so they are stable frame to frame. They run in threes
-// because single cells read as noise or dead pixels, and a short dash reads
-// as a wave crest.
-float openRipple(ivec2 cell) {
-  vec2 key = vec2(floor(float(cell.x) / RIPPLE_RUN), float(cell.y));
-  float hash = fract(sin(dot(key, vec2(41.3, 289.1))) * 43758.5453);
-  return step(1.0 - RIPPLE_DENSITY, hash);
+float waterHash(vec2 p) {
+  return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453);
+}
+
+float waterNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(waterHash(i), waterHash(i + vec2(1.0, 0.0)), f.x),
+    mix(waterHash(i + vec2(0.0, 1.0)), waterHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// Wind-ruffled glints: soft streaks lying across the swell, fixed in the
+// world. px is world units per pixel; past a couple the streaks would only
+// shimmer, so they fade out as the map zooms away.
+float openRipple(vec2 p, float px) {
+  float n = waterNoise(vec2(p.x / 5.0, p.y / 1.3)) * 0.65
+    + waterNoise(vec2(p.x / 2.1 + 7.1, p.y / 0.6)) * 0.35;
+  return smoothstep(0.7, 0.9, n) * (1.0 - smoothstep(0.8, 2.5, px));
 }
 
 // A flat water surface takes an extra dose of sky on top of the ordinary
 // rig: with no slope to shade it is otherwise the one thing in the scene the
-// stylized lighting cannot make interesting, and reflected sky is what it
-// would actually be showing.
+// lighting cannot make interesting, and reflected sky is what it would
+// actually be showing.
 vec3 waterLight() {
   vec3 light = faceLight(vec3(0.0, 0.0, 1.0));
   return light * WATER_TINT + SKY_COLOR * WATER_SKY;
@@ -115,15 +114,10 @@ vec3 waterLight() {
    in rows 1 and 2 of the palette texture (textures.js), so a world's own
    palette needs no shader change.
 
-   Marks are a function of the WORLD cell, not the window cell, so they stay
-   put as the window moves and the sea plane past the map's edge can draw
-   the same marks on the same liquid. A mark is whole cells: like shore
-   foam, a smooth curl laid over voxel ground would read as a texture
-   pasted on top of the world.
-
-   Continuous patterns never get finer than two window cells: at a coarse
-   zoom-out step a nine-cell crack net would alias into noise, so it grows
-   with the step instead. */
+   Marks are a function of WORLD position, so they stay put as the camera
+   moves and the sea plane past the map's edge can draw the same marks on
+   the same liquid. Continuous patterns never get finer than two window
+   cells: at a coarse step a nine-unit crack net would alias into noise. */
 export const SURFACE_LOOK = /* glsl */`
 float markHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -140,27 +134,30 @@ float markNoise(vec2 p) {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// 1 where a mark sits on this cell, else 0. code/scale/coverage are the
-// pattern's catalog row; cell is the world cell; winStep the window's step.
-float surfaceMark(int code, vec2 cell, float scale, float coverage, float winStep) {
+// 1 where a mark sits at this point, else 0. code/scale/coverage are the
+// pattern's catalog row; pos the world position; winStep the window's step.
+float surfaceMark(int code, vec2 pos, float scale, float coverage, float winStep) {
   if (code == 1) {
-    // speckle: lone cells
-    return step(1.0 - coverage, markHash(cell));
+    // speckle: scattered round stones, one at most per unit square
+    vec2 g = floor(pos);
+    vec2 centre = 0.25 + 0.5 * vec2(markHash(g + 3.1), markHash(g + 7.7));
+    float here = step(1.0 - coverage * 1.5, markHash(g));
+    return here * step(length(fract(pos) - centre), 0.28);
   }
   float s = max(scale, winStep * 2.0);
   if (code == 2) {
     // patches: blotches of two octaves of value noise
-    float n = markNoise(cell / s) * 0.7 + markNoise(cell / (s * 0.4) + 17.0) * 0.3;
+    float n = markNoise(pos / s) * 0.7 + markNoise(pos / (s * 0.4) + 17.0) * 0.3;
     return step(1.0 - coverage * 0.6, n + 0.15);
   }
   if (code == 3) {
     // stripes: diagonal bands, bent by slow noise so they read as ripples
-    float t = (cell.x + cell.y * 0.6 + markNoise(cell / (s * 4.0)) * s * 2.0) / s;
+    float t = (pos.x + pos.y * 0.6 + markNoise(pos / (s * 4.0)) * s * 2.0) / s;
     return step(1.0 - coverage, fract(t));
   }
   if (code == 4) {
     // cracks: the edges of a jittered cell net (Worley F2 - F1)
-    vec2 p = cell / s;
+    vec2 p = pos / s;
     vec2 i = floor(p);
     vec2 f = fract(p);
     float d1 = 8.0;
@@ -176,9 +173,12 @@ float surfaceMark(int code, vec2 cell, float scale, float coverage, float winSte
     return step(d2 - d1, coverage * 0.9);
   }
   if (code == 5) {
-    // veins: the zero line of smooth noise, thin and winding
-    float n = (markNoise(cell / s) + markNoise(cell / (s * 0.5) + 5.3) * 0.5) / 1.5;
-    return step(abs(n - 0.5), coverage * 0.18);
+    // veins: short seams along the zero line of smooth noise. The whole
+    // line ran on for ever and closed into loops, which read as a web of
+    // roads; a second, slower noise keeps about a quarter of it, in pieces.
+    float n = (markNoise(pos / s) + markNoise(pos / (s * 0.5) + 5.3) * 0.5) / 1.5;
+    float seam = step(0.62, markNoise(pos / (s * 1.3) + 41.7));
+    return seam * step(abs(n - 0.5), coverage * 0.12);
   }
   return 0.0;
 }
@@ -204,7 +204,7 @@ float surfaceMark(int code, vec2 cell, float scale, float coverage, float winSte
    object shared by every material that grades, so the switch reaches them
    all at once. */
 export const TEAL_STRENGTH = 1.0;
-export const tealFilter = { value: TEAL_STRENGTH };
+export const tealFilter = { value: 0 };
 
 export const GRADING = /* glsl */`
 uniform vec3 uDaylight;
@@ -327,6 +327,16 @@ vec3 grade(vec3 color, float water) {
 vec3 grade(vec3 color) { return grade(color, 0.0); }
 `;
 
+/* The terrain surface (mesh.js): one vertex per cell centre, raised to the
+   cell's height from a float texture. Wherever the ground lies under the
+   sea the vertex is held at the sea's surface and carries how deep the
+   floor is beneath it, so the coastline is wherever the surface crosses sea
+   level -- a smooth line, not a cell edge -- and the water shades by its
+   depth: pale over the shelf, the open sea's colour where it drops away.
+
+   The normal is the real surface slope from the neighbouring heights, so
+   the shading is the same from every side. Everything finer than a cell is
+   the fragment shader's: each material's grain, as a bump on the light. */
 export const TERRAIN_VERTEX = /* glsl */`
 precision highp float;
 precision highp sampler2D;
@@ -334,303 +344,386 @@ precision highp sampler2D;
 uniform mat4 projectionMatrix;
 uniform mat4 modelViewMatrix;
 uniform sampler2D uLevel;
-uniform sampler2D uSmooth;
-uniform sampler2D uBiome;
-uniform sampler2D uPalette;
 uniform vec2 uGridSize;
 uniform vec2 uWorldSize;
 uniform vec2 uOrigin;
 uniform float uStep;
 uniform float uHeightPerLevel;
-uniform float uLevels;
 uniform float uWaterBias;
+// The open sea floor, drawn units below sea level: the height of every
+// vertex past the window's edge.
+uniform float uDeep;
+// Drawn flat (x 1) at height y: the world behind a local map (main.js
+// drawWorldBehind), so the ground under a place stays put under its plan as
+// the map turns. Colours and shading keep the real heights.
+uniform vec2 uFlat;
 
-in vec2 aCorner;
-in float aFaceId;
-in float aTop;
-in vec2 aCell;
+in vec2 aLocal;
+in vec2 aChunk;
 
-out vec3 vBase;
-out vec3 vLight;
-out float vFootDistance;
-out float vWallHeight;
-out float vFoam;
-// The cell's surface: pattern code, scale, contrast, coverage; its mark
-// colour and glow; and the world cell the marks are keyed on.
-flat out vec4 vSurface;
-flat out vec3 vAccent;
-flat out float vGlow;
-flat out vec2 vWorldCell;
-flat out float vWater;
-flat out float vTopFace;
 out vec3 vWorldPos;
-flat out vec3 vFaceNormal;
+out vec3 vNormal;
+out float vDepth;
+out float vCurve;
 
-${FACE_TABLES}
-${LIGHTING}
-${WATER_LOOK}
-
-// Full spread of the height term on top faces. A heightfield drawn as
-// flat-topped blocks carries all of its relief in the risers between levels,
-// and on a slope every riser faces the same way: from the downhill side you
-// see all of them, from the uphill side they are all turned away and
-// occluded, so the same hillside went from terraced to featureless purely
-// with rotation. Shading tops by level puts the relief on the surface the
-// camera can always see. Multiplicative, so it reads as the same terrain lit
-// from higher up rather than as a wash toward grey.
-const float TOP_ELEVATION_SPREAD = 0.7;
-
-/* Foam and ripples on the water surface.
-
-   Water is the one biome with no slope to shade and no risers to catch the
-   sun, so it arrives as a single flat fill however good the lighting rig is.
-   Two marks break it up, and both are drawn a whole cell at a time: the
-   terrain is voxels, and a smooth curl of foam laid over blocky coastline
-   geometry would read as a texture sitting on top of the world rather than
-   as part of it.
-
-   Shore foam is the important one -- it is where water meets land, so it
-   traces the coastline exactly and doubles as a legibility win: at a glance
-   the white line says where the shore is even when sand and shallow water
-   are close in value. It uses the 8-neighbourhood rather than the 4 so a
-   diagonal staircase of coast gets an unbroken line instead of a dotted one.
-
-   Open-water ripples are decoration, and they belong to WATER_LOOK above so
-   the sea plane past the map's edge scatters exactly the same marks. */
-const float SHORE_FOAM = 0.55;
-
-float waterAt(ivec2 cell, ivec2 last) {
-  // Clamped, so the window's own border never manufactures a coastline: a
-  // detail window stops mid-ocean and its edge cells must not be foamed.
-  ivec2 c = clamp(cell, ivec2(0), last);
-  int code = int(floor(texelFetch(uBiome, c, 0).r * 255.0 + 0.5));
-  return step(0.5, texelFetch(uPalette, ivec2(code, 0), 0).a);
-}
-
-float shoreFoam(ivec2 cell) {
-  ivec2 last = ivec2(uGridSize) - 1;
-  float land = 0.0;
-  for (int dy = -1; dy <= 1; dy++) {
-    for (int dx = -1; dx <= 1; dx++) {
-      land = max(land, 1.0 - waterAt(cell + ivec2(dx, dy), last));
-    }
-  }
-  return land;
-}
-
-float levelAt(ivec2 cell) {
-  return floor(texelFetch(uLevel, cell, 0).r * 255.0 + 0.5);
-}
-
-/* The real surface normal at a cell, from the central difference of the
-   SMOOTHED (unquantized) elevation.
-
-   This is what makes terrain read the same from every direction. Drawn as
-   flat-topped blocks, a heightfield carries all its relief in the risers
-   between levels, and on a slope every riser faces the same way: from the
-   downhill side you see all of them, from the uphill side they are all
-   turned away and occluded. Shading tops by a constant up-vector therefore
-   left the same hillside terraced from one azimuth and nearly featureless
-   from the opposite one -- measured on the rotation sweep, which is exactly
-   what that sweep exists to catch. Shading tops by their actual slope puts
-   the relief on the surface the camera can always see.
-
-   The gradient comes from the smoothed elevation rather than the quantized
-   levels because a terrace's top is flat by construction: a level-based
-   gradient would be zero across every terrace and huge at its edge, giving
-   an outline rather than a lit surface. */
-vec3 topNormal(ivec2 cell) {
-  ivec2 last = ivec2(uGridSize) - 1;
-  float east = texelFetch(uSmooth, clamp(cell + ivec2(1, 0), ivec2(0), last), 0).r;
-  float west = texelFetch(uSmooth, clamp(cell + ivec2(-1, 0), ivec2(0), last), 0).r;
-  float south = texelFetch(uSmooth, clamp(cell + ivec2(0, 1), ivec2(0), last), 0).r;
-  float north = texelFetch(uSmooth, clamp(cell + ivec2(0, -1), ivec2(0), last), 0).r;
-  // uSmooth is normalized 0..1 over the same range the level grid quantizes,
-  // so one unit of it is uLevels * uHeightPerLevel world units of height.
-  float rise = (uLevels * uHeightPerLevel) / (2.0 * uStep);
-  return normalize(vec3(-(east - west) * rise, -(south - north) * rise, 1.0));
+float heightAt(ivec2 cell) {
+  if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, ivec2(uGridSize)))) return -uDeep;
+  return texelFetch(uLevel, cell, 0).r * uHeightPerLevel;
 }
 
 void main() {
-  ivec2 cell = ivec2(aCell);
-  int faceId = int(aFaceId + 0.5);
-  float level = levelAt(cell);
-  int biomeCode = int(floor(texelFetch(uBiome, cell, 0).r * 255.0 + 0.5));
-  vec4 palette = texelFetch(uPalette, ivec2(biomeCode, 0), 0);
-  float isWater = step(0.5, palette.a);
-
-  // Water is lifted by a hair: a river sits at the altitude of the land it
-  // runs through, so its top face can be exactly coplanar with the bank
-  // beside it, which is a textbook z-fighting case and showed up as a
-  // flickering seam along every coastline.
-  float top = level * uHeightPerLevel + isWater * uWaterBias;
-
-  float drop = 0.0;
-  if (faceId > 0) {
-    ivec2 neighbour = cell + FACE_OFFSET[faceId];
-    bool inside = all(greaterThanEqual(neighbour, ivec2(0)))
-      && all(lessThan(neighbour, ivec2(uGridSize)));
-
-    // Outside the sampled window there is no neighbour to step down to, and
-    // what belongs there depends on WHY the window stops.
-    //
-    // At the edge of the world nothing continues, so the block has to be
-    // closed off, and the level it closes off AT is one below sea level --
-    // the same floor the ocean's own border cells drop to, which is what
-    // gives the map its visible slab rim.
-    //
-    // Both halves of that matter. A block carries no floor face and its back
-    // faces are culled, so a wall that stops short leaves the block
-    // see-through from below: a border cell 44 levels tall given a one-level
-    // lip showed a thin band of side wall and then open background beneath
-    // it, which is what turned the coastal cliffs along the map border into
-    // floating, transparent spires. Stopping at sea level instead fixes the
-    // cliff but not the rim: measured against the shot, the lowest drawn
-    // pixel beside a border headland was the ocean rim and directly under it
-    // was the land's own wall, 6-15 rows higher, leaving a notch of open
-    // background cut into the slab edge under every piece of coastal land.
-    // One floor for both is what makes the rim continuous all the way round.
-    //
-    // At an interior window edge the coarse base layer is already drawing
-    // the ground that continues past it, and the detail layer paints over
-    // base unconditionally (see terrain.scene.js), so a full skirt there
-    // would be a cliff wall painted across real terrain. A one-level lip is
-    // the least the edge can be, and that edge normally sits off-screen.
-    vec2 neighbourWorld = (aCell + vec2(FACE_OFFSET[faceId])) * uStep + uOrigin;
-    bool beyondWorld = any(lessThan(neighbourWorld, vec2(0.0)))
-      || any(greaterThanEqual(neighbourWorld, uWorldSize));
-    float outsideLevel = beyondWorld ? -1.0 : level - 1.0;
-
-    float neighbourLevel = inside ? levelAt(neighbour) : outsideLevel;
-    drop = max(0.0, level - neighbourLevel) * uHeightPerLevel;
-  }
-
-  float z = mix(top - drop, top, aTop);
-  vec2 xy = (aCell + aCorner) * uStep + uOrigin;
-
-  // The elevation term belongs to the block, not to one of its faces, so it
-  // scales the base colour before the light touches it -- that keeps a
-  // cliff's side the same altitude tone as its own top. Water is exempt: a
-  // lake is not lighter for being up a mountain.
-  float heightScale = mix(
-    1.0 + (clamp(level / max(uLevels, 1.0), 0.0, 1.0) - 0.5) * TOP_ELEVATION_SPREAD,
-    1.0, isWater);
-
-  // Water stays flat-lit: a lake surface has no slope to shade, and running
-  // the gradient over it only picks up the bed underneath.
-  vec3 normal = (faceId == 0 && isWater < 0.5) ? topNormal(cell) : FACE_NORMAL[faceId];
-  vBase = palette.rgb * heightScale;
-  vLight = mix(faceLight(normal), waterLight(), isWater);
-  // Only the top face: foam is a surface effect, and the thin wall a water
-  // cell drops down to its neighbour is not a surface the player reads.
-  float shore = (isWater > 0.5 && faceId == 0) ? shoreFoam(cell) : 0.0;
-  vFoam = (isWater > 0.5 && faceId == 0)
-    ? max(shore * SHORE_FOAM, (1.0 - shore) * openRipple(cell) * RIPPLE_FOAM)
-    : 0.0;
-
-  vFootDistance = z - (top - drop);
-  vWallHeight = drop;
-
-  vec4 surfaceA = texelFetch(uPalette, ivec2(biomeCode, 1), 0);
-  vec4 surfaceB = texelFetch(uPalette, ivec2(biomeCode, 2), 0);
-  vSurface = vec4(floor(surfaceA.a * 255.0 + 0.5), surfaceB.r * 255.0, surfaceB.g, surfaceB.b);
-  vAccent = surfaceA.rgb;
-  vGlow = surfaceB.a;
-  vWorldCell = aCell * uStep + uOrigin;
-  vWater = isWater;
-  vTopFace = faceId == 0 ? 1.0 : 0.0;
+  ivec2 cell = ivec2(aChunk + aLocal);
+  // The ring past the window's edge is pulled in to the world's edge, so the
+  // land ends exactly where the map does.
+  vec2 xy = clamp((vec2(cell) + 0.5) * uStep + uOrigin, vec2(0.0), uWorldSize);
+  float h = heightAt(cell);
+  float east = heightAt(cell + ivec2(1, 0));
+  float west = heightAt(cell - ivec2(1, 0));
+  float south = heightAt(cell + ivec2(0, 1));
+  float north = heightAt(cell - ivec2(0, 1));
+  vNormal = normalize(vec3(-(east - west) / (2.0 * uStep), -(south - north) / (2.0 * uStep), 1.0));
+  float z = max(h, uWaterBias);
+  // How hollow the ground is here (positive in a hollow, negative on a
+  // crest), from the surface as drawn, so the shore is not a crease.
+  float drawn = max(h, uWaterBias);
+  vCurve = (max(east, uWaterBias) + max(west, uWaterBias) + max(south, uWaterBias)
+    + max(north, uWaterBias) - 4.0 * drawn) / (uStep * uStep);
+  vDepth = uWaterBias - h;
   vWorldPos = vec3(xy, z);
-  vFaceNormal = FACE_NORMAL[faceId];
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(xy, uFlat.x > 0.5 ? uFlat.y : z, 1.0);
+}
+`;
 
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(xy, z, 1.0);
+/* Fine relief, below one cell: each material's grain as a height in drawn
+   units, lit as a bump and never moved as geometry. */
+const RELIEF_LOOK = /* glsl */`
+float detailHeight(int material, vec2 p) {
+  if (material == 1) {
+    // rock: knife-edged facets and loose stone
+    float r = 1.0 - abs(markNoise(p / 3.5) * 2.0 - 1.0);
+    return r * r * 0.55 + markNoise(p / 1.1) * 0.18;
+  }
+  if (material == 2) {
+    // sand: wind ripples across the dunes, at right angles to the wind
+    float t = dot(p, vec2(0.86, 0.5)) * 2.2 + markNoise(p / 5.0) * 4.0;
+    return sin(t) * 0.07 + markNoise(p / 9.0) * 0.05;
+  }
+  if (material == 3) return markNoise(p / 6.0) * 0.1 + markNoise(p / 2.0) * 0.02;
+  if (material == 4) {
+    // forest: tree crowns, rounded and packed
+    float crown = markNoise(p / 1.4);
+    return crown * crown * 0.55 + markNoise(p / 5.0) * 0.25;
+  }
+  if (material == 5) return markNoise(p / 4.0) * 0.03;
+  if (material == 6) return markNoise(p / 2.5) * 0.22 + markNoise(p / 0.9) * 0.06;
+  if (material == 7) return markNoise(p / 3.0) * 0.05;
+  // soil: tussocks and small hollows
+  return markNoise(p / 2.4) * 0.13 + markNoise(p / 0.9) * 0.05;
+}
+
+/* The surface between cell centres, as a smooth curve through them
+   (Catmull-Rom), with its slope: the mesh's triangles are flat, and shading
+   them by their own facets drew every cell's diagonal as a crease. Returns
+   the height and its x and y slopes, drawn units. */
+float drawnAt(ivec2 c) {
+  if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, ivec2(uGridSize)))) return uWaterBias;
+  return max(texelFetch(uLevel, c, 0).r * uHeightPerLevel, uWaterBias);
+}
+
+vec4 crWeights(float t) {
+  float t2 = t * t;
+  float t3 = t2 * t;
+  return 0.5 * vec4(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2);
+}
+
+vec4 crSlopes(float t) {
+  float t2 = t * t;
+  return 0.5 * vec4(-3.0 * t2 + 4.0 * t - 1.0, 9.0 * t2 - 10.0 * t, -9.0 * t2 + 8.0 * t + 1.0, 3.0 * t2 - 2.0 * t);
+}
+
+vec3 smoothSurface(vec2 p) {
+  vec2 g = (p - uOrigin) / uStep - 0.5;
+  vec2 i = floor(g);
+  vec2 f = g - i;
+  vec4 wx = crWeights(f.x);
+  vec4 wy = crWeights(f.y);
+  vec4 sx = crSlopes(f.x);
+  vec4 sy = crSlopes(f.y);
+  vec3 sum = vec3(0.0);
+  for (int y = 0; y < 4; y++) {
+    for (int x = 0; x < 4; x++) {
+      float v = drawnAt(ivec2(i) + ivec2(x - 1, y - 1));
+      sum += v * vec3(wx[x] * wy[y], sx[x] * wy[y], wx[x] * sy[y]);
+    }
+  }
+  return vec3(sum.x, sum.yz / uStep);
+}
+
+/* Gullies the way water cuts them: a field of short waves, each laid
+   ACROSS the local slope so its troughs run downhill, summed over a jittered
+   lattice and over octaves. Each octave turns to follow the slope the
+   octaves above it made, so small runnels feed bigger gullies -- the
+   branching drainage real ground has. After the erosion filter of Clay John
+   and Inigo Quilez's eroded-terrain work (relief.js gullies is the same on
+   the CPU). Shading only: returns the slope it adds. Each octave fades in
+   once it is a few pixels long, so nothing shimmers. */
+const float TAU = 6.2831853;
+const float GULLY_GAIN = 0.38;
+
+vec3 gullyCell(vec2 p, vec2 dir) {
+  vec2 ip = floor(p + 0.5);
+  vec2 f = p - ip;
+  vec3 sum = vec3(0.0);
+  float weight = 0.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 o = vec2(float(i), float(j));
+      vec2 jitter = vec2(markHash(ip + o), markHash(ip + o + 17.3)) * 0.5 - 0.25;
+      vec2 q = f - o - jitter;
+      float d = dot(q, q);
+      if (d >= 1.0) continue;
+      float t = 1.0 - d;
+      float w = t * t * t;
+      weight += w;
+      float phase = dot(q, dir) * TAU;
+      sum += vec3(cos(phase), -sin(phase) * dir) * w;
+    }
+  }
+  return weight > 0.0 ? sum / weight : vec3(0.0);
+}
+
+vec2 fineGullies(vec2 p, vec2 slope, float depth, float start, float px) {
+  vec2 s = slope;
+  float amp = depth;
+  float len = start;
+  for (int o = 0; o < 8; o++) {
+    float fade = smoothstep(px * 2.0, px * 5.0, len);
+    if (fade <= 0.0) break;
+    float steepness = length(s);
+    vec2 dir = steepness > 1e-4 ? vec2(s.y, -s.x) / steepness : vec2(1.0, 0.0);
+    vec3 c = gullyCell(p / len, dir);
+    // Where the ground is nearly level (a summit, a hollow) the slope's
+    // direction spins round a point and the waves would pinwheel; they ease
+    // out there.
+    float k = amp * (0.3 + 0.7 * min(1.0, steepness / 0.25)) * smoothstep(0.004, 0.05, steepness) * fade;
+    s += c.yz * k * TAU / len;
+    // Each octave half as long and well under half as deep, so finer
+    // gullies shade more faintly: real ground is rough at every scale, but
+    // most of its relief is in its larger forms.
+    amp *= GULLY_GAIN;
+    len *= 0.5;
+  }
+  return s - slope;
+}
+
+// How deep the gullies are cut here (levelize.js rough), drawn units,
+// read smoothly between cells.
+float roughAt(vec2 p) {
+  vec2 g = (p - uOrigin) / uRoughStep - 0.5;
+  ivec2 i = ivec2(floor(g));
+  vec2 f = g - floor(g);
+  ivec2 last = ivec2(uRoughSize) - 1;
+  float a = texelFetch(uRough, clamp(i, ivec2(0), last), 0).r;
+  float b = texelFetch(uRough, clamp(i + ivec2(1, 0), ivec2(0), last), 0).r;
+  float c = texelFetch(uRough, clamp(i + ivec2(0, 1), ivec2(0), last), 0).r;
+  float d = texelFetch(uRough, clamp(i + ivec2(1, 1), ivec2(0), last), 0).r;
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec3 detailNormal(int material, vec2 p, vec3 normal, float amount) {
+  if (amount <= 0.0) return normal;
+  const float E = 0.2;
+  float dx = (detailHeight(material, p + vec2(E, 0.0)) - detailHeight(material, p - vec2(E, 0.0))) / (2.0 * E);
+  float dy = (detailHeight(material, p + vec2(0.0, E)) - detailHeight(material, p - vec2(0.0, E))) / (2.0 * E);
+  return normalize(normal - vec3(dx, dy, 0.0) * amount);
 }
 `;
 
 export const TERRAIN_FRAGMENT = /* glsl */`
 precision highp float;
+precision highp sampler2D;
 
-uniform float uHeightPerLevel;
+uniform sampler2D uBiome;
+uniform sampler2D uPalette;
+uniform vec2 uGridSize;
+uniform vec2 uOrigin;
 uniform float uStep;
+uniform float uHeightPerLevel;
+uniform float uLevels;
+uniform vec3 uSeaColor;
+uniform int uOceanCode;
+uniform sampler2D uLevel;
+uniform float uWaterBias;
+// The longest gully the shader draws: half the shortest the level pass cut.
+uniform float uGullyStart;
+uniform sampler2D uRough;
+uniform vec2 uRoughSize;
+uniform float uRoughStep;
 
-in vec3 vBase;
-in vec3 vLight;
-in float vFootDistance;
-in float vWallHeight;
-in float vFoam;
-flat in vec4 vSurface;
-flat in vec3 vAccent;
-flat in float vGlow;
-flat in vec2 vWorldCell;
-flat in float vWater;
-// Marks are for the ground's surface only: on a cliff's walls one marked
-// cell drew as a full-height stripe, and steep country turned into combs.
-flat in float vTopFace;
 in vec3 vWorldPos;
-flat in vec3 vFaceNormal;
+in vec3 vNormal;
+in float vDepth;
+in float vCurve;
 
 out vec4 fragColor;
 
+${LIGHTING}
+${WATER_LOOK}
 ${GRADING}
 ${SURFACE_LOOK}
+${RELIEF_LOOK}
 
 // Slow drift in a biome's brightness across the land, so a wide stretch
-// of one biome is not a single flat fill. Water is left alone: a sea that
-// brightened in patches would read as shallows that are not there.
+// of one biome is not a single flat fill.
 const float DRIFT_SPAN = 140.0;
-const float DRIFT = 0.16;
-// A grain of small blocks, each nudged brighter or darker, the same
-// per-voxel jitter the POI models get and at their size (a model's voxel is
-// about a third of a cell), so ground and buildings read as one material.
-// Keyed on world position, so it holds still as the camera moves. Zoomed out
-// past a few pixels per grain block it would shimmer, so it gives way to one
-// nudge per cell there.
-const float GRAIN_PER_UNIT = 3.0;
-const float GRAIN_JITTER = 0.07;
+const float DRIFT = 0.14;
+// Altitude tone: high ground a shade lighter, low ground a shade darker.
+const float ELEVATION_SPREAD = 0.45;
+// Biome borders are drawn ragged, not along cell lines: each point looks
+// its biome up this many cells off, in a direction from slow noise.
+const float BORDER_WARP = 1.3;
+// Water over the shelf: pale where shallow, the open sea's own colour from
+// this depth (drawn units) down, which is what the sea plane draws.
+const float SHELF_SHADE = 4.0;
+const vec3 SHALLOW = vec3(0.62, 0.78, 0.74);
+// Surf on the shore, where the sea is shallower than this.
+const float SURF_DEPTH = 0.35;
+const float SURF = 0.6;
+// Steep ground sheds its soil: past these slopes (normal.z) bare rock shows.
+const float BARE_FROM = 0.80;
+const float BARE_FULL = 0.58;
+const vec3 BEACH = vec3(0.80, 0.74, 0.58);
+const float SLOPE_CONTRAST = 0.55;
+const float HOLLOW_SHADE = 0.35;
+// How far the soft tint of a biome's marks goes toward their colour.
+const float MARK_STRENGTH = 0.3;
+// The side of one land tile, world units: a POI model's voxel (24 across the
+// 12-unit POI_WORLD_SPAN in markers.js), so ground and building match.
+const float GROUND_TILE = 0.5;
 
-// Ambient occlusion in the crease where a wall meets the ground it stands
-// on. Fixed in world units rather than as a fraction of the wall, because
-// that is how contact shadow behaves: the darkening lives at the foot and
-// fades upward, so a tall cliff carries it only along its base. A wall has
-// to be appreciably taller than the crease for the crease to read as one --
-// splitting a one-level step into face and shadow looks like a two-tone
-// stripe laid on the ground, not like depth.
-//
-// The crease is tinted, not merely darkened: an occluded surface loses the
-// warm sun first and keeps the cool sky fill, so the shadow goes blue rather
-// than grey.
-const float CONTACT_UNITS = 0.55;
-const float CONTACT_MIN_LEVELS = 2.5;
-const vec3 CONTACT_TINT = vec3(0.70, 0.76, 0.92);
-const float CONTACT_SCALE = 0.78;
+int biomeAt(vec2 p) {
+  ivec2 c = clamp(ivec2(floor((p - uOrigin) / uStep)), ivec2(0), ivec2(uGridSize) - 1);
+  return int(floor(texelFetch(uBiome, c, 0).r * 255.0 + 0.5));
+}
+
+vec3 seaMarks(vec3 color, vec3 light, vec2 p, out float glowMark, out vec3 accent) {
+  glowMark = 0.0;
+  accent = vec3(0.0);
+  if (uOceanCode < 0) return color;
+  vec4 a = texelFetch(uPalette, ivec2(uOceanCode, 1), 0);
+  vec4 b = texelFetch(uPalette, ivec2(uOceanCode, 2), 0);
+  float mark = surfaceMark(int(floor(a.a * 255.0 + 0.5)), p, b.r * 255.0, b.b, uStep) * b.g;
+  float glow = step(0.5, b.a);
+  accent = a.rgb;
+  glowMark = mark * glow;
+  return mix(color, accent * light, mark * (1.0 - glow));
+}
 
 void main() {
-  float drift = (markNoise(vWorldCell / DRIFT_SPAN) * 0.7 + markNoise(vWorldCell / (DRIFT_SPAN * 0.3) + 9.1) * 0.3 - 0.5);
-  // Stepped a hair into the block, so a face lying on a grain boundary
-  // does not flicker between the blocks either side of it.
-  vec3 grainPos = (vWorldPos - vFaceNormal * 0.01) * GRAIN_PER_UNIT;
-  vec3 grain = floor(grainPos);
-  float fine = 1.0 - smoothstep(0.3, 0.8, max(fwidth(grainPos.x), fwidth(grainPos.y)));
-  float jitter = (mix(markHash(floor(vWorldCell + 0.5) + 17.3),
-    markHash(grain.xy + grain.z * vec2(7.13, 3.71)), fine) - 0.5) * 2.0 * GRAIN_JITTER;
-  vec3 color = vBase * vLight * (1.0 + (drift * DRIFT + jitter) * (1.0 - vWater));
+  vec2 p = vWorldPos.xy;
+  float px = max(length(fwidth(p)), 1e-4);
 
-  float band = CONTACT_UNITS * uHeightPerLevel;
-  float tallEnough = step(CONTACT_MIN_LEVELS * uHeightPerLevel, vWallHeight);
-  float openness = smoothstep(0.0, band, vFootDistance);
-  vec3 crease = mix(CONTACT_TINT * CONTACT_SCALE, vec3(1.0), openness);
-  color *= mix(vec3(1.0), crease, tallEnough);
+  // Under the sea.
+  if (vDepth > 0.0) {
+    vec3 light = waterLight();
+    float depth = smoothstep(0.0, 1.0, vDepth / SHELF_SHADE);
+    vec3 color = mix(mix(uSeaColor, SHALLOW, 0.55), uSeaColor, depth) * light;
+    color = mix(color, FOAM_COLOR, openRipple(p, px) * RIPPLE_FOAM);
+    float surf = (1.0 - smoothstep(0.0, SURF_DEPTH, vDepth)) * (0.55 + 0.45 * markNoise(p / 1.7));
+    color = mix(color, FOAM_COLOR, surf * SURF);
+    float glowMark;
+    vec3 accent;
+    color = seaMarks(color, light, p, glowMark, accent);
+    fragColor = vec4(mix(grade(color, 1.0), tealWash(accent, 1.0), glowMark), 1.0);
+    return;
+  }
 
-  // Marks are lit like the ground they sit on, unless they glow: a glowing
-  // mark is mixed in after grading, so night does not dim it.
-  float mark = surfaceMark(int(vSurface.x), vWorldCell, vSurface.y, vSurface.w, uStep) * vSurface.z * vTopFace;
-  float glow = step(0.5, vGlow);
-  color = mix(color, vAccent * vLight, mark * (1.0 - glow));
+  // Land is coloured and shaded in square tiles, flat across each, so it
+  // reads blocky like the voxel models stood on it rather than smooth beside
+  // them (user, 2026-12-07: "decrease res of ground further"). Grain finer
+  // than a tile would only speckle it, so the gullies are cut no finer.
+  p = (floor(p / GROUND_TILE) + 0.5) * GROUND_TILE;
+  float tilePx = max(px, GROUND_TILE);
 
-  // Mixed in after the crease and before the grading, so foam is graded with
-  // the rest of the scene rather than pasted on over the top of it.
-  color = mix(color, FOAM_COLOR, vFoam);
+  vec2 warp = vec2(markNoise(p / (uStep * 2.5)), markNoise(p / (uStep * 2.5) + vec2(19.7, 7.3))) - 0.5;
+  int code = biomeAt(p + warp * uStep * BORDER_WARP * 2.0);
+  // A road keeps its own edges (palette row 3, green: a made way). A cell on
+  // one is the road whatever the warp reaches; a cell beside one is never
+  // pulled onto it.
+  int own = biomeAt(p);
+  if (texelFetch(uPalette, ivec2(own, 3), 0).g > 0.5 || texelFetch(uPalette, ivec2(code, 3), 0).g > 0.5) {
+    code = own;
+  }
+  vec4 palette = texelFetch(uPalette, ivec2(code, 0), 0);
+  int kind = int(floor(texelFetch(uPalette, ivec2(code, 3), 0).r * 255.0 + 0.5));
+  // Above the waterline but looked up as sea: the warp reached over the
+  // shore. The point's own cell decides; if that is sea too, it is beach.
+  if (kind == 20) {
+    code = biomeAt(p);
+    palette = texelFetch(uPalette, ivec2(code, 0), 0);
+    kind = int(floor(texelFetch(uPalette, ivec2(code, 3), 0).r * 255.0 + 0.5));
+  }
 
-  fragColor = vec4(mix(grade(color, vWater), tealWash(vAccent, vWater), mark * glow), 1.0);
+  // Lakes and rivers.
+  if (kind == 21 || kind == 22) {
+    vec3 light = waterLight();
+    vec3 color = palette.rgb * light;
+    color = mix(color, FOAM_COLOR, openRipple(p, px) * RIPPLE_FOAM);
+    fragColor = vec4(grade(color, 1.0), 1.0);
+    return;
+  }
+
+  vec3 base = kind == 20 ? BEACH : palette.rgb;
+  int material = kind == 20 ? 2 : kind;
+  vec3 surface = smoothSurface(p);
+  vec2 slope = surface.yz + fineGullies(p, surface.yz, roughAt(p), uGullyStart, tilePx);
+  vec3 smoothNormal = normalize(vec3(-slope, 1.0));
+
+  // Bare rock on slopes too steep to hold soil, sand or snow.
+  float bare = material == 1 ? 0.0 : smoothstep(BARE_FROM, BARE_FULL, smoothNormal.z);
+  if (material == 5 || material == 7) bare *= 0.3;
+  vec3 rock = mix(vec3(dot(base, LUMA)), base, 0.3) * 0.78 + vec3(0.04, 0.035, 0.03);
+  base = mix(base, rock, bare);
+  int grainOf = bare > 0.5 ? 1 : material;
+
+  // Bedding in rock and badlands: faint bands that follow the contours.
+  if (material == 1 || material == 6) {
+    float bands = sin(vWorldPos.z * (material == 6 ? 2.6 : 1.4) + markNoise(p / 9.0) * 2.5);
+    base *= 1.0 + bands * (material == 6 ? 0.09 : 0.04);
+  }
+
+  float rise = clamp(vWorldPos.z / max(uLevels * uHeightPerLevel, 1e-3), 0.0, 1.0);
+  base *= 1.0 + (rise - 0.5) * ELEVATION_SPREAD;
+  float drift = markNoise(p / DRIFT_SPAN) * 0.7 + markNoise(p / (DRIFT_SPAN * 0.3) + 9.1) * 0.3 - 0.5;
+  base *= 1.0 + drift * DRIFT;
+
+  // Detail fades out once a pixel covers more ground than the grain is wide.
+  float fine = 1.0 - smoothstep(0.5, 2.2, px);
+  vec3 normal = detailNormal(grainOf, p, smoothNormal, fine);
+  vec3 light = faceLight(normal);
+  // More of the sun's say in the shading than the shared rig gives: real
+  // ground reads by its light and shadow sides, and flat ground keeps its
+  // brightness while slopes turn toward or away from the sun.
+  light *= 1.0 + (dot(normal, SUN_DIR) - SUN_DIR.z) * SLOPE_CONTRAST;
+  // Hollows hold shade, crests catch light.
+  light *= 1.0 - clamp(vCurve * uStep * HOLLOW_SHADE, -0.18, 0.3);
+  vec3 color = base * light;
+
+  // A biome's surface marks: the glowing ones (lava cracks, crystal veins)
+  // as drawn; the rest only as a soft, slow tint of their colour, since on
+  // real-looking ground a stamped pattern reads as dead pixels.
+  vec4 surfaceA = texelFetch(uPalette, ivec2(code, 1), 0);
+  vec4 surfaceB = texelFetch(uPalette, ivec2(code, 2), 0);
+  float glow = step(0.5, surfaceB.a);
+  float mark = glow > 0.5
+    ? surfaceMark(int(floor(surfaceA.a * 255.0 + 0.5)), p, surfaceB.r * 255.0, surfaceB.b, uStep) * surfaceB.g
+    : 0.0;
+  float tint = smoothstep(0.35, 0.85, markNoise(p / max(surfaceB.r * 255.0 * 3.0, 6.0)))
+    * surfaceB.g * (1.0 - bare) * MARK_STRENGTH;
+  color = mix(color, surfaceA.rgb * light, tint);
+
+  fragColor = vec4(mix(grade(color, 0.0), tealWash(surfaceA.rgb, 0.0), mark * glow), 1.0);
 }
 `;
 
@@ -638,18 +731,10 @@ void main() {
    past the map on every side.
 
    This is the whole of the edge treatment, and its point is that it has no
-   edge. The map's border cells are ocean, the quad is the same ocean at the
-   same height in the same colour with the same ripples, and the map's own
-   cells simply paint over it out to the boundary and stop -- there is no
-   fade, no overlay and no atmosphere to match, so there is no line for the
-   two to disagree along. What lay here before was a cloud bank the terrain
-   dissolved into, and every version of it had a seam somewhere, because a
-   thing that has to blend two different fields at the same place has a
-   place where they can differ. Two copies of one field do not.
-
-   Ripples are keyed off the map's coarse cell grid so they are the same size
-   and density as the ones on the map's own ocean; they do not line up with
-   them, but a sparse random scatter has no alignment to break. */
+   edge. The map's border is open sea, the quad is the same sea at the same
+   height in the same colour with the same glints, and the map's own surface
+   paints over it out to the boundary and stops -- no fade, no overlay, so
+   there is no line for the two to disagree along. */
 export const SEA_VERTEX = /* glsl */`
 precision highp float;
 
@@ -663,9 +748,6 @@ in vec3 position;
 out vec2 vGround;
 
 void main() {
-  // World position, not the quad's own: the ripple hash is keyed on world
-  // cells so the marks match the map's, and a unit quad's local coordinates
-  // never leave one cell.
   vec2 world = (modelMatrix * vec4(position.xy, 0.0, 1.0)).xy;
   vGround = world;
   gl_Position = projectionMatrix * viewMatrix * vec4(world, uSeaLevel, 1.0);
@@ -691,20 +773,17 @@ ${GRADING}
 ${SURFACE_LOOK}
 
 void main() {
-  ivec2 cell = ivec2(floor(vGround / uStep));
+  float px = max(length(fwidth(vGround)), 1e-4);
   vec3 light = waterLight();
   vec3 color = uSeaColor * light;
-  color = mix(color, FOAM_COLOR, openRipple(cell) * RIPPLE_FOAM);
+  color = mix(color, FOAM_COLOR, openRipple(vGround, px) * RIPPLE_FOAM);
   float mark = 0.0;
   float glow = 0.0;
   vec3 accent = vec3(0.0);
   if (uOceanCode >= 0) {
     vec4 a = texelFetch(uPalette, ivec2(uOceanCode, 1), 0);
     vec4 b = texelFetch(uPalette, ivec2(uOceanCode, 2), 0);
-    // The terrain keys marks on window cells times the step, so the sea
-    // does the same to land its marks on the same world cells.
-    vec2 worldCell = vec2(cell) * uStep;
-    mark = surfaceMark(int(floor(a.a * 255.0 + 0.5)), worldCell, b.r * 255.0, b.b, uStep) * b.g;
+    mark = surfaceMark(int(floor(a.a * 255.0 + 0.5)), vGround, b.r * 255.0, b.b, uStep) * b.g;
     glow = step(0.5, b.a);
     accent = a.rgb;
     color = mix(color, accent * light, mark * (1.0 - glow));

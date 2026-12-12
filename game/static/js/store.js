@@ -303,6 +303,9 @@ export function createStore() {
     getState: () => mirror,
     get seq() { return seq; },
     get version() { return version; },
+    /* True while the event stream is open and pushing: a poll then only
+       has to prove the server is still there (static/js/game/page.js). */
+    get live() { return eventSource?.readyState === 1; },
     connect,
     refresh,
 
@@ -497,6 +500,12 @@ export function createStore() {
       return (await request("/api/known/people")).people || [];
     },
 
+    /* Every kind met in this world (game/bestiary.py's `seen`), for the
+       Bestiary tab. Changes nothing. */
+    async bestiary() {
+      return (await request("/api/bestiary")).kinds || [];
+    },
+
     async journal() {
       return (await request("/api/journal")).entries || [];
     },
@@ -536,6 +545,17 @@ export function createStore() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, power, on }),
+      }));
+    },
+
+    /* The card's Use button on a power that works on its holder alone
+       (game/service.py's use_item): ruled at once, told in the next
+       passage; in a fight, a turn like any other. */
+    async useItem(name) {
+      return absorb(await request("/api/item/use", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
       }));
     },
 

@@ -14,6 +14,13 @@ export const CLOUD_DRIFT = 6;
 // of the darkening, so an overcast sky is dim all over and darker under clouds.
 const SHADE_FLOOR = 0.4;
 const SHADE_STEPS = 4;
+// A view this many world units across or fewer is not shaded by the sky at
+// all; one PATTERN_SPAN or more across shows the clouds' shadows; between,
+// they fade in (nearness). Up close the sky only ever got in the way of
+// seeing the player and the streets: a shadow's edge across them, then an
+// even tint over everything (user, 2026-12-02).
+const CLEAR_SPAN = CLOUD;
+const PATTERN_SPAN = CLOUD * 3;
 // How bright a flash at its height lights the ground, 0 to 1, and its colour.
 const FLASH_MOST = 0.55;
 const FLASH_COLOR = "vec3(0.91, 0.94, 1.0)";
@@ -29,6 +36,8 @@ const FLASH_COLOR = "vec3(0.91, 0.94, 1.0)";
    tint) only darkens. Never above 1: a shadow never lightens the ground
    (user, 2026-12-01: red rain glowed).
 
+   Up close (uNear toward 1) the shade fades out entirely (nearness).
+
    "flash" lights the ground toward the flash's colour where lightning
    falls (uFlashMask), as bright as uFlash is now. */
 export function skyFragment(maskGlsl, part = "shade") {
@@ -43,6 +52,7 @@ uniform float uCloud;
 uniform sampler2D uFlashMask;
 uniform sampler2D uTint;
 uniform float uFlash;
+uniform float uNear;
 in vec2 vWorld;
 out vec4 fragColor;
 ${maskGlsl}
@@ -54,6 +64,12 @@ float noise(vec2 p) {
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
              mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
+// How clouded the sky is over a world spot, 0 to 1, unstepped.
+float cloudAt(vec2 world) {
+  vec2 p = (world - uDrift) / uCloud;
+  float n = 0.6 * noise(p) + 0.3 * noise(p * 2.1 + 7.0) + 0.1 * noise(p * 4.3 + 13.0);
+  return smoothstep(0.35, 0.65, n);
+}
 void main() {
   vec2 inMask = (vWorld - uMaskBox.xy) / uMaskBox.zw;
 #if FLASH
@@ -62,15 +78,22 @@ void main() {
   if (flash <= 0.0) discard;
   fragColor = vec4(${FLASH_COLOR}, flash);
 #else
-  vec2 p = (vWorld - uDrift) / uCloud;
-  float n = 0.6 * noise(p) + 0.3 * noise(p * 2.1 + 7.0) + 0.1 * noise(p * 4.3 + 13.0);
-  float cloud = floor(smoothstep(0.35, 0.65, n) * SHADE_STEPS + 0.5) / SHADE_STEPS;
-  float dark = amountAt(vWorld) * mix(SHADE_FLOOR, 1.0, cloud);
+  float cloud = floor(cloudAt(vWorld) * SHADE_STEPS + 0.5) / SHADE_STEPS;
+  float dark = amountAt(vWorld) * mix(SHADE_FLOOR, 1.0, cloud) * (1.0 - uNear);
   if (dark <= 0.0) discard;
   fragColor = vec4(mix(vec3(1.0), textureLod(uTint, inMask, 0.0).rgb, dark), 1.0);
 #endif
 }
 `;
+}
+
+/* How much of the sky's shade a view `span` world units across leaves out:
+   1 at CLEAR_SPAN or less (none drawn), 0 at PATTERN_SPAN or more (all of
+   it), eased between. */
+export function nearness(span) {
+  if (!(span > 0)) return 0;
+  const t = Math.min(1, Math.max(0, (span - CLEAR_SPAN) / (PATTERN_SPAN - CLEAR_SPAN)));
+  return 1 - t * t * (3 - 2 * t);
 }
 
 function hash(index) {
