@@ -244,48 +244,15 @@ export function reorganise(s) {
     }
   }
 
-  // Rift: a supercontinent (any landmass over 15% of the globe) is torn
-  // through its middle; failing that, the largest plate splits through its
-  // centre. Either way the cut is a wandering great circle.
-  let big = 0;
-  for (let k = 1; k < plates.length; k++) if (counts[k] > counts[big]) big = k;
-  const mass = largestLandmass(s);
-  let c = null;
-  if (mass.length > g.C * 0.15) {
-    const votes = new Int32Array(plates.length);
-    c = [0, 0, 0];
-    for (const i of mass) { votes[plate[i]]++; c[0] += g.pos[i * 3]; c[1] += g.pos[i * 3 + 1]; c[2] += g.pos[i * 3 + 2]; }
-    big = votes.indexOf(Math.max(...votes));
-  } else if (counts[big] > g.C * 0.12) {
-    c = [0, 0, 0];
-    for (let i = 0; i < g.C; i++) if (plate[i] === big) { c[0] += g.pos[i * 3]; c[1] += g.pos[i * 3 + 1]; c[2] += g.pos[i * 3 + 2]; }
-  }
-  if (c) {
-    let id = counts.findIndex((n, k) => n === 0 && k < plates.length && k !== big);
-    if (id < 0 && plates.length < 16) { id = plates.length; plates.push(null); }
-    if (id >= 0) {
-      const cl = Math.hypot(...c) || 1;
-      c[0] /= cl; c[1] /= cl; c[2] /= cl;
-      // Cut plane normal: random, made perpendicular to the centre.
-      const r = randomAxis(rng);
-      const d = r[0] * c[0] + r[1] * c[1] + r[2] * c[2];
-      const nrm = [r[0] - d * c[0], r[1] - d * c[1], r[2] - d * c[2]];
-      // A rift wanders: bend the cut with a few random waves.
-      const w = [0, 1, 2].map(() => [randomAxis(rng), 4 + rng() * 10, rng() * 6.28, 0.18 / (1 + rng())]);
-      for (let i = 0; i < g.C; i++) {
-        if (plate[i] !== big) continue;
-        const x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2];
-        let side = x * nrm[0] + y * nrm[1] + z * nrm[2];
-        for (const [k, f, ph, a] of w) side += Math.sin((x * k[0] + y * k[1] + z * k[2]) * f + ph) * a;
-        if (side > 0) plate[i] = id;
-      }
-      // The halves move apart: each rotates about an axis that carries it
-      // away from the cut (axis = ±centre × normal).
-      const ax = norm([c[1] * nrm[2] - c[2] * nrm[1], c[2] * nrm[0] - c[0] * nrm[2], c[0] * nrm[1] - c[1] * nrm[0]]);
-      const sp = (0.2 + rng() * 0.2) * s.cellAngle;
-      plates[id] = { axis: ax.map((x) => -x), speed: sp, theta: 0 };
-      plates[big] = { axis: ax, speed: sp * (0.5 + rng() * 0.5), theta: 0 };
-      s.riftAt = s.step;
+  // Rift: a big continent riding whole on one plate is torn through its
+  // middle; failing that, the largest plate splits through its centre.
+  if (!riftContinent(s, counts)) {
+    let big = 0;
+    for (let k = 1; k < plates.length; k++) if (counts[k] > counts[big]) big = k;
+    if (counts[big] > g.C * 0.12) {
+      const c = [0, 0, 0];
+      for (let i = 0; i < g.C; i++) if (plate[i] === big) { c[0] += g.pos[i * 3]; c[1] += g.pos[i * 3 + 1]; c[2] += g.pos[i * 3 + 2]; }
+      cutPlate(s, big, c, counts);
     }
   }
 
@@ -294,10 +261,9 @@ export function reorganise(s) {
   rebase(s);
 }
 
-// The cells of the biggest connected stretch of continental crust.
-function largestLandmass(s) {
-  const { C, nbr } = s.g, cont = s.cont, seen = new Uint8Array(C), st = [];
-  let best = [];
+// Every connected stretch of continental crust, as lists of cells.
+function landmasses(s) {
+  const { C, nbr } = s.g, cont = s.cont, seen = new Uint8Array(C), st = [], out = [];
   for (let i0 = 0; i0 < C; i0++) {
     if (seen[i0] || cont[i0] <= 0.5) continue;
     const m = [];
@@ -306,9 +272,66 @@ function largestLandmass(s) {
       const i = st.pop(); m.push(i);
       for (let a = 0; a < 4; a++) { const j = nbr[i * 4 + a]; if (!seen[j] && cont[j] > 0.5) { seen[j] = 1; st.push(j); } }
     }
-    if (m.length > best.length) best = m;
+    out.push(m);
   }
-  return best;
+  return out;
+}
+
+// Continents keep breaking up: the largest landmass over RIFT_LAND of the
+// globe that still rides mostly (over 80%) on one plate has that plate torn
+// through its middle. Returns whether it rifted.
+export const RIFT_LAND = 0.08;
+export function riftContinent(s, counts = null) {
+  const { g, plate, plates } = s;
+  if (!counts) { counts = new Int32Array(plates.length); for (let i = 0; i < g.C; i++) counts[plate[i]]++; }
+  const votes = new Int32Array(plates.length);
+  let pick = null, pickK = -1;
+  for (const m of landmasses(s)) {
+    if (m.length < g.C * RIFT_LAND || (pick && m.length <= pick.length)) continue;
+    votes.fill(0);
+    for (const i of m) votes[plate[i]]++;
+    const top = Math.max(...votes);
+    if (top > m.length * 0.8) { pick = m; pickK = votes.indexOf(top); }
+  }
+  if (!pick) return false;
+  const c = [0, 0, 0];
+  for (const i of pick) { c[0] += g.pos[i * 3]; c[1] += g.pos[i * 3 + 1]; c[2] += g.pos[i * 3 + 2]; }
+  return cutPlate(s, pickK, c, counts);
+}
+
+// Split plate big in two along a wandering great circle through c; the
+// halves move apart. Needs a free plate id (at most 16 plates).
+function cutPlate(s, big, c, counts) {
+  const { g, plates, plate, rng } = s;
+  let id = counts.findIndex((n, k) => n === 0 && k < plates.length && k !== big && !plates[k]);
+  if (id < 0) id = counts.findIndex((n, k) => n === 0 && k < plates.length && k !== big);
+  if (id < 0 && plates.length < 16) { id = plates.length; plates.push(null); }
+  if (id < 0) return false;
+  const cl = Math.hypot(...c) || 1;
+  c[0] /= cl; c[1] /= cl; c[2] /= cl;
+  // Cut plane normal: random, made perpendicular to the centre.
+  const r = randomAxis(rng);
+  const d = r[0] * c[0] + r[1] * c[1] + r[2] * c[2];
+  const nrm = [r[0] - d * c[0], r[1] - d * c[1], r[2] - d * c[2]];
+  // A rift wanders: bend the cut with a few random waves.
+  const w = [0, 1, 2].map(() => [randomAxis(rng), 4 + rng() * 10, rng() * 6.28, 0.18 / (1 + rng())]);
+  let moved = 0;
+  for (let i = 0; i < g.C; i++) {
+    if (plate[i] !== big) continue;
+    const x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2];
+    let side = x * nrm[0] + y * nrm[1] + z * nrm[2];
+    for (const [k, f, ph, a] of w) side += Math.sin((x * k[0] + y * k[1] + z * k[2]) * f + ph) * a;
+    if (side > 0) { plate[i] = id; moved++; }
+  }
+  counts[id] = moved; counts[big] -= moved;
+  // The halves move apart: each rotates about an axis that carries it
+  // away from the cut (axis = ±centre × normal).
+  const ax = norm([c[1] * nrm[2] - c[2] * nrm[1], c[2] * nrm[0] - c[0] * nrm[2], c[0] * nrm[1] - c[1] * nrm[0]]);
+  const sp = (0.2 + rng() * 0.2) * s.cellAngle;
+  plates[id] = { axis: ax.map((x) => -x), speed: sp, theta: 0 };
+  plates[big] = { axis: ax, speed: sp * (0.5 + rng() * 0.5), theta: 0 };
+  s.riftAt = s.step;
+  return true;
 }
 
 function relabel(s, from, to, counts) {
@@ -322,7 +345,8 @@ function norm(v) {
 }
 
 // Grow P plates from random seeds by cheapest path, where stepping through
-// continental crust costs far more than through ocean floor.
+// continental crust costs more than through ocean floor: borders favour the
+// oceans, but the bigger continents still end up with one running across.
 export function growPlates(s, P, rng) {
   const { g, plate, cont } = s;
   const C = g.C;
@@ -358,14 +382,17 @@ export function growPlates(s, P, rng) {
     for (let a = 0; a < 4; a++) {
       const j = g.nbr[i * 4 + a];
       if (plate[j] !== EMPTY) continue;
-      const nc = c + 1 + (cont[j] > 0.5 ? 8 : 0) + rng() * 0.8;
+      const nc = c + 1 + (cont[j] > 0.5 ? 2.5 : 0) + rng() * 0.8;
       if (nc < cost[j]) { cost[j] = nc; push(nc, j, k); }
     }
   }
 }
 
-// Each connected landmass goes wholly to the plate most of it rides on: a
-// continent never shears in two, and continents that collide weld together.
+// Small landmasses go wholly to the plate most of them ride on, and so do
+// slivers of a big one (any plate's share under SLIVER): crumbs never
+// shear off, and continents that collide weld together. A big continent may
+// keep a real boundary running across it.
+const SLIVER = 0.2;
 export function suture(s) {
   const { g, plate, cont } = s;
   const C = g.C;
@@ -386,7 +413,8 @@ export function suture(s) {
     }
     let best = plate[i0], bv = -1;
     for (const [k, v] of votes) if (v > bv) { bv = v; best = k; }
-    for (const i of members) plate[i] = best;
+    const small = members.length < C * 0.03;
+    for (const i of members) if (small || votes.get(plate[i]) < members.length * SLIVER) plate[i] = best;
   }
 }
 

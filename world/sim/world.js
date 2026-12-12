@@ -2,7 +2,7 @@
 // Units: elevation in km against a fixed datum; sea level `sea` moves with ice.
 // Temperature and moisture are 0..1, as in AOS2's climate model.
 import { makeGrid, packAtlas, cellOf } from "./grid.js";
-import { stepPlates, reorganise, newPlate, randomAxis, growPlates, suture, aimPoles, initPlates, writeBack, rebase, REBASE } from "./plates.js";
+import { stepPlates, reorganise, riftContinent, newPlate, randomAxis, growPlates, suture, aimPoles, initPlates, writeBack, rebase, REBASE } from "./plates.js";
 import { climateFamily, PALETTE } from "./biome.js";
 
 export function mulberry32(a) {
@@ -97,7 +97,7 @@ export function createWorld(seed = 1, N = 80) {
   }
   floodSpecks(s, 0.002);
   // Then plates grow out from seeds; crossing continent is costly, so plate
-  // borders settle in the oceans and continents ride whole on one plate.
+  // borders mostly settle in the oceans, though big continents can straddle two.
   // Climate wobble: bends biome borders off the lines of latitude.
   const wob = waves(rng, 20, 2, 7);
   for (let i = 0; i < C; i++) s.wobble[i] = wob(g.pos[i * 3], g.pos[i * 3 + 1], g.pos[i * 3 + 2]) * 0.09;
@@ -340,7 +340,12 @@ export function step(s) {
   // every ~200 steps, so ranges keep rising while they converge.
   // A fresh rift is left alone for a while, or the halves (still touching)
   // would be welded straight back together.
-  if (s.step % REBASE === 0) { if (s.step % (REBASE * 8) === 0 && s.step - (s.riftAt ?? -1e9) > 150) suture(s); rebase(s); }
+  if (s.step % REBASE === 0) {
+    if (s.step % (REBASE * 8) === 0 && s.step - (s.riftAt ?? -1e9) > 150) suture(s);
+    // A big continent on one plate doesn't stay whole for long.
+    if (s.step - (s.riftAt ?? -1e9) > 120) riftContinent(s);
+    rebase(s);
+  }
   if (s.step >= s.nextReorg) {
     reorganise(s);
     s.nextReorg = s.step + 150 + Math.floor(s.rng() * 250);

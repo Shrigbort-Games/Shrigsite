@@ -94,7 +94,7 @@ float rift(vec3 d, out float heat) {
   vec3 a1 = simD(atlasUV(normalize(q + t1 * e2))).rgb - simD(atlasUV(normalize(q - t1 * e2))).rgb;
   vec3 b1 = simD(atlasUV(normalize(q + t2 * e2))).rgb - simD(atlasUV(normalize(q - t2 * e2))).rgb;
   float g2 = length(vec2(length(a1), length(b1)));
-  if (g2 < 0.03) return 0.0; // one plate all round
+  if (g2 < 0.004) return 0.0; // one plate all round (the ratio below is contrast-free)
   vec3 a0 = simD(atlasUV(normalize(q + t1 * e1))).rgb - simD(atlasUV(normalize(q - t1 * e1))).rgb;
   vec3 b0 = simD(atlasUV(normalize(q + t2 * e1))).rgb - simD(atlasUV(normalize(q - t2 * e1))).rgb;
   float g1 = length(vec2(length(a0), length(b0)));
@@ -343,8 +343,9 @@ void main() {
   float dmin = length(closest);
   vec3 limbUp = closest / max(dmin, 1e-4);
   float sunSide = smoothstep(-0.4, 0.6, dot(limbUp, uSun));
-  // The glow is atmosphere in front of anything beyond the limb, clouds
-  // included, so it is added last.
+  // The glow is the sky beyond the limb: peaks and clouds that stand out
+  // past the edge block it (added on top, it cut a bright arc across them
+  // where the ray's closest approach crosses the surface).
   vec3 glow = dmin > 1.0 ? vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.055) * (0.15 + 0.85 * sunSide) * 0.9 : vec3(0.0);
 
   if (tOuter.x < 0.0) { outColor = vec4(gradeOut(glow), 1.0); return; }
@@ -546,7 +547,7 @@ void main() {
   if (hit) tHit = length(hitC - ro);
   else if (tSea.x > 0.0) tHit = tSea.x;
   vec4 cl = uClouds > 0.5 ? traceClouds(ro, rd, tHit) : vec4(0.0);
-  col = col * (1.0 - cl.a) + cl.rgb + glow;
+  col = col * (1.0 - cl.a) + cl.rgb + glow * (hit ? 0.0 : 1.0 - cl.a);
 
   outColor = vec4(gradeOut(col), 1.0);
 }`;
