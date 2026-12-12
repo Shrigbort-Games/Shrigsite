@@ -11,7 +11,9 @@
 //   none              -> a gap: new ocean floor at a ridge
 // Every REBASE steps the current state becomes the new reference (sunken
 // crust is dropped, welded continents join one plate) and the angles reset.
-import { cellOf } from "./grid.js";
+import { cellOf, dirToFaceInto } from "./grid.js";
+
+const FAB = new Float64Array(3);
 
 export const EMPTY = 255;
 export const REBASE = 25;
@@ -28,7 +30,6 @@ export function newPlate(rng, cellAngle) {
 // Carried with the crust. ox/oy/oz: where this crust was born, so terrain
 // detail rides along with it; oro: mountain building from collisions.
 const FIELDS = ["elev", "cont", "age", "ice", "veg", "ox", "oy", "oz", "oro"];
-const EXTRA = ["ox", "oy", "oz", "oro"];
 
 export function initPlates(s) {
   const C = s.g.C;
@@ -36,6 +37,8 @@ export function initPlates(s) {
   for (const f of FIELDS) s.ref[f] = new Float32Array(C);
   s.src = new Int32Array(C).fill(-1);
   s.gap = new Uint8Array(C);
+  s.strain = new Float32Array(C * 3);
+  s.since = 0;
   rebase(s);
 }
 
@@ -46,6 +49,48 @@ export function rebase(s) {
   for (const p of s.plates) if (p) p.theta = 0;
   for (let i = 0; i < s.g.C; i++) s.src[i] = i;
   s.gap.fill(0);
+  s.since = 0;
+  // The strain field drifts slowly; refresh it every fourth rebase.
+  if (!s.strainAge || s.strainAge++ >= 3) { s.strainAge = 1; makeStrain(s); }
+}
+
+// Plates are not perfectly rigid. A slow, swirling strain field (changing
+// over the ages) drags crust within each plate; it is weak in plate
+// interiors and strong where collisions have built mountains, so continents
+// bend, stretch and crumple instead of sliding about like puzzle pieces.
+function makeStrain(s) {
+  if (!s.strainField) return;
+  const { g, strain, oro } = s;
+  const t = s.step * 0.004;
+  const [fx, fy, fz] = s.strainField;
+  for (let i = 0; i < g.C; i++) {
+    const x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2];
+    let vx = fx(x + t, y, z), vy = fy(x, y + t, z), vz = fz(x, y, z + t);
+    const d = vx * x + vy * y + vz * z;
+    vx -= d * x; vy -= d * y; vz -= d * z; // keep it along the surface
+    const amp = s.cellAngle * (0.05 + 0.35 * (oro ? oro[i] : 0));
+    strain[i * 3] = vx * amp; strain[i * 3 + 1] = vy * amp; strain[i * 3 + 2] = vz * amp;
+  }
+}
+
+// Crust birth position at a point, read smoothly from the reference grid
+// (bilinear within a face) so terrain glides instead of hopping cell to cell.
+function sampleOrigin(s, f, a, b, out) {
+  const { g, ref } = s;
+  const N = g.N;
+  let fx = (a * 0.5 + 0.5) * N - 0.5, fy = (b * 0.5 + 0.5) * N - 0.5;
+  fx = fx < 0 ? 0 : fx > N - 1 ? N - 1 : fx;
+  fy = fy < 0 ? 0 : fy > N - 1 ? N - 1 : fy;
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const x1 = Math.min(x0 + 1, N - 1), y1 = Math.min(y0 + 1, N - 1);
+  const tx = fx - x0, ty = fy - y0, base = f * N * N;
+  const i00 = base + y0 * N + x0, i10 = base + y0 * N + x1, i01 = base + y1 * N + x0, i11 = base + y1 * N + x1;
+  const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+  let ox = ref.ox[i00] * w00 + ref.ox[i10] * w10 + ref.ox[i01] * w01 + ref.ox[i11] * w11;
+  let oy = ref.oy[i00] * w00 + ref.oy[i10] * w10 + ref.oy[i01] * w01 + ref.oy[i11] * w11;
+  let oz = ref.oz[i00] * w00 + ref.oz[i10] * w10 + ref.oz[i01] * w01 + ref.oz[i11] * w11;
+  const l = Math.hypot(ox, oy, oz) || 1;
+  out[0] = ox / l; out[1] = oy / l; out[2] = oz / l;
 }
 
 // Rotation matrix about unit axis k by angle t (row-major).
@@ -63,6 +108,9 @@ export function stepPlates(s) {
   const { C, pos, nbr } = g;
   const { plate, elev, cont, age, ice, veg } = s;
   for (const p of plates) if (p) p.theta += p.speed;
+  s.since++;
+  const strain = s.strain, n = s.since;
+  const so = [0, 0, 0];
   const back = plates.map((p) => (p ? rotm(p.axis, -p.theta) : null));
 
   const last = s.tmpPlate;
@@ -78,21 +126,28 @@ export function stepPlates(s) {
       for (let m = 0; m < nc; m++) if (cand[m] === k) { seen = true; break; }
       if (!seen) cand[nc++] = k;
     }
-    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-    let win = -1, winK = EMPTY, hits = 0, contHits = 0, oceanHits = 0;
+    // Look back along the strain as well as the plate's rotation.
+    const x = pos[i * 3] - strain[i * 3] * n, y = pos[i * 3 + 1] - strain[i * 3 + 1] * n, z = pos[i * 3 + 2] - strain[i * 3 + 2] * n;
+    // wx/wy/wz: the winning source point as (face, a, b).
+    let win = -1, winK = EMPTY, hits = 0, contHits = 0, oceanHits = 0, wx = 0, wy = 0, wz = 0;
     for (let m = 0; m < nc; m++) {
       const k = cand[m], R = back[k];
       if (!R) continue;
-      const j = cellOf(g, R[0] * x + R[1] * y + R[2] * z, R[3] * x + R[4] * y + R[5] * z, R[6] * x + R[7] * y + R[8] * z);
+      const sx = R[0] * x + R[1] * y + R[2] * z, sy = R[3] * x + R[4] * y + R[5] * z, sz = R[6] * x + R[7] * y + R[8] * z;
+      dirToFaceInto(sx, sy, sz, FAB);
+      const N = g.N, fa = FAB[1], fb = FAB[2];
+      let cx = Math.floor((fa * 0.5 + 0.5) * N), cy = Math.floor((fb * 0.5 + 0.5) * N);
+      cx = cx < 0 ? 0 : cx > N - 1 ? N - 1 : cx; cy = cy < 0 ? 0 : cy > N - 1 ? N - 1 : cy;
+      const j = FAB[0] * N * N + cy * N + cx;
       if (ref.plate[j] !== k) continue;
       hits++;
       const jc = ref.cont[j] > 0.5;
       if (jc) contHits++; else oceanHits++;
-      if (win < 0) { win = j; winK = k; continue; }
+      if (win < 0) { win = j; winK = k; wx = FAB[0]; wy = fa; wz = fb; continue; }
       // Collision: continent beats ocean; between equals, the incumbent stays
       // (or, for ocean, the younger and lighter slab stays on top).
       const wc = ref.cont[win] > 0.5;
-      if ((jc && !wc) || (jc === wc && !jc && ref.age[j] < ref.age[win])) { win = j; winK = k; }
+      if ((jc && !wc) || (jc === wc && !jc && ref.age[j] < ref.age[win])) { win = j; winK = k; wx = FAB[0]; wy = fa; wz = fb; }
     }
     if (win >= 0) {
       const fresh = src[i] !== win || gap[i];
@@ -100,8 +155,11 @@ export function stepPlates(s) {
       if (fresh) {
         elev[i] = ref.elev[win]; cont[i] = ref.cont[win]; age[i] = ref.age[win];
         ice[i] = ref.ice[win]; veg[i] = ref.veg[win];
-        for (const f of EXTRA) s[f][i] = ref[f][win];
+        s.oro[i] = ref.oro[win];
       }
+      // Birth position read smoothly at the exact source point, every step.
+      sampleOrigin(s, wx, wy, wz, so);
+      s.ox[i] = so[0]; s.oy[i] = so[1]; s.oz[i] = so[2];
       if (hits > 1) {
         const oro = s.oro;
         if (contHits > 1) { elev[i] += 0.09; oro[i] = Math.min(1, oro[i] + 0.06); }   // continents collide: mountains
@@ -120,13 +178,13 @@ export function stepPlates(s) {
 // After the surface has eroded, frozen and grown, carry the changes back
 // onto the crust that is here, so they travel with it.
 export function writeBack(s) {
-  const { ref, src } = s;
+  const { ref, src, ox, oy, oz, oro } = s;
   for (let i = 0; i < s.g.C; i++) {
     const j = src[i];
     if (j < 0) continue;
     ref.elev[j] = s.elev[i]; ref.cont[j] = s.cont[i]; ref.age[j] = s.age[i];
-    ref.ice[j] = s.ice[i]; ref.veg[j] = s.veg[i];
-    for (const f of EXTRA) ref[f][j] = s[f][i];
+    ref.ice[j] = s.ice[i]; ref.veg[j] = s.veg[i]; ref.oro[j] = oro[i];
+    ref.ox[j] = ox[i]; ref.oy[j] = oy[i]; ref.oz[j] = oz[i];
   }
 }
 

@@ -3,13 +3,15 @@
 //        {type:"return", a, b}  (buffers handed back for reuse)
 //   out: {type:"frame", a, b, N, step, years, sea, iceFrac, landFrac}
 import { createWorld, step, pack, YEARS_PER_STEP } from "./sim/world.js";
+import { atlasSize } from "./sim/grid.js";
+const atlasLen = (N) => { const [W, H] = atlasSize(N); return W * H * 4; };
 
-let s = null, rate = 6, owed = 0, last = 0, pool = [];
+let s = null, rate = 1, owed = 0, last = 0, pool = [];
 const MAX_POSTS_PER_SEC = 20;
 let lastPost = 0, dirty = true;
 
 function buffers() {
-  const n = 3 * s.g.N * 2 * s.g.N * 4;
+  const n = atlasLen(s.g.N);
   return pool.pop() || [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
 }
 
@@ -53,6 +55,6 @@ onmessage = (e) => {
     rate = m.stepsPerSec;
     dirty = true;
   } else if (m.type === "return") {
-    if (s && m.a.length === 3 * s.g.N * 2 * s.g.N * 4) pool.push([m.a, m.b, m.c]);
+    if (s && m.a.length === atlasLen(s.g.N)) pool.push([m.a, m.b, m.c]);
   }
 };

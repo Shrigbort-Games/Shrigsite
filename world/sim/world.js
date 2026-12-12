@@ -80,6 +80,7 @@ export function createWorld(seed = 1, N = 80) {
   suture(s);
   aimPoles(s);
   for (let i = 0; i < C; i++) { s.ox[i] = g.pos[i * 3]; s.oy[i] = g.pos[i * 3 + 1]; s.oz[i] = g.pos[i * 3 + 2]; }
+  s.strainField = [waves(rng, 8, 2, 5), waves(rng, 8, 2, 5), waves(rng, 8, 2, 5)];
   initPlates(s);
 
   // Prevailing winds by latitude band: trades and polar easterlies blow

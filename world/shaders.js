@@ -46,9 +46,12 @@ vec2 atlasUV(vec3 d) {
   }
   float dn = dot(d, n);
   vec2 uv = atan(vec2(dot(d, U), dot(d, V)) / dn) * (4.0 / PI);
-  vec2 cell = clamp((uv * 0.5 + 0.5) * uN, vec2(0.5), vec2(uN - 0.5));
-  vec2 org = vec2(mod(f, 3.0), floor(f / 3.0)) * uN;
-  return (org + cell) / vec2(3.0 * uN, 2.0 * uN);
+  // Each face is (N+2)² with a one-texel border from its neighbours, so
+  // filtering runs smoothly across cube seams.
+  float P = uN + 2.0;
+  vec2 cell = (uv * 0.5 + 0.5) * uN + 1.0;
+  vec2 org = vec2(mod(f, 3.0), floor(f / 3.0)) * P;
+  return (org + cell) / vec2(3.0 * P, 2.0 * P);
 }
 
 vec4 simA(vec2 uv) { return mix(texture(uA0, uv), texture(uA1, uv), uMix); }

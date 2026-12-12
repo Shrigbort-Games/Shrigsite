@@ -28,7 +28,7 @@ export function createRenderer(canvas) {
   const noise = makeNoise(gl);
 
   function upload(frame) {
-    const W = 3 * frame.N, H = 2 * frame.N;
+    const W = 3 * (frame.N + 2), H = 2 * (frame.N + 2); // bordered faces, see grid.js
     if (frame.N !== N) {
       N = frame.N;
       for (const t of [...tex, ...ctex]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, H, 0, gl.RGBA, gl.FLOAT, null); }
@@ -47,7 +47,8 @@ export function createRenderer(canvas) {
     for (let i = 0; i < a.length; i += 4) { const h = a[i] * KM + a[i + 3] * ICE_KM; if (h > hmax) hmax = h; }
     maxR = 1 + LAND_BASE + hmax * 1.4 + 0.1;
     const now = performance.now();
-    blendDur = haveFrames ? Math.min(400, Math.max(60, now - blendStart)) : 1;
+    // Blend over the time between frames, so even 1 step/s glides.
+    blendDur = haveFrames ? Math.min(1200, Math.max(60, now - blendStart)) : 1;
     blendStart = now;
     haveFrames++;
   }

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorld, step, pack } from "../sim/world.js";
 import { climateFamily } from "../sim/biome.js";
+import { atlasSize } from "../sim/grid.js";
 
 test("world stays habitable and bounded over a long run", () => {
   const s = createWorld(7, 32);
@@ -51,7 +52,21 @@ test("biome table matches AOS2 on sample points", () => {
 
 test("pack fills both atlases", () => {
   const s = createWorld(1, 16);
-  const A = new Float32Array(3 * 16 * 2 * 16 * 4), B = new Float32Array(A.length);
+  const [W, H] = atlasSize(16);
+  const A = new Float32Array(W * H * 4), B = new Float32Array(A.length);
   pack(s, A, B);
   assert.ok(A.every(Number.isFinite) && B.every(Number.isFinite));
+});
+
+test("atlas borders hold the neighbouring face's cells", () => {
+  const s = createWorld(2, 12);
+  const N = 12, [W, H] = atlasSize(N);
+  const A = new Float32Array(W * H * 4), B = new Float32Array(A.length), C = new Float32Array(A.length);
+  pack(s, A, B, C);
+  // Border texel left of face 0, row 5, must equal some real cell's value
+  // that is not the face's own edge cell (it comes from the adjacent face).
+  const t = (5 + 1) * W + 0;
+  const edge = (5 + 1) * W + 1;
+  assert.ok(Number.isFinite(C[t * 4]));
+  assert.notEqual(C[t * 4] + C[t * 4 + 1] * 7 + C[t * 4 + 2] * 13, C[edge * 4] + C[edge * 4 + 1] * 7 + C[edge * 4 + 2] * 13);
 });

@@ -3,7 +3,7 @@
 // optional [data-world-speed] buttons and [data-world-clock] readout.
 import { createRenderer } from "./render.js";
 
-const SPEEDS = { pause: 0, "1": 4, "4": 16, "16": 64 }; // sim steps per second
+const SPEEDS = { pause: 0, "1": 1, "4": 4, "16": 16 }; // sim steps per second (1 step = 1 Myr)
 const TIERS = [
   { scale: 1.0, vox: 1 / 340, steps: 220 },
   { scale: 0.85, vox: 1 / 320, steps: 190 },

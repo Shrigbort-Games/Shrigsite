@@ -31,6 +31,17 @@ export function dirToFace(x, y, z) {
   return [f, Math.atan(u) / Q, Math.atan(v) / Q];
 }
 
+// Allocation-free face lookup for hot loops: writes [face, a, b] into out.
+export function dirToFaceInto(x, y, z, out) {
+  const f = faceOf(x, y, z);
+  const F = FACES[f], n = F[0], U = F[1], V = F[2];
+  const d = x * n[0] + y * n[1] + z * n[2];
+  out[0] = f;
+  out[1] = Math.atan((x * U[0] + y * U[1] + z * U[2]) / d) / Q;
+  out[2] = Math.atan((x * V[0] + y * V[1] + z * V[2]) / d) / Q;
+  return out;
+}
+
 export function faceToDir(f, a, b, out = [0, 0, 0]) {
   const [n, U, V] = FACES[f];
   const u = Math.tan(a * Q), v = Math.tan(b * Q);
@@ -92,18 +103,39 @@ export function rotate(v, k, t, out = [0, 0, 0]) {
   return out;
 }
 
-// Pack per-cell values into a 3×2 face atlas (width 3N, height 2N), 4 channels.
-export function packAtlas(g, channels, out) {
-  const N = g.N, W = 3 * N;
+// Atlas layout: six faces in a 3×2 grid, each face (N+2)×(N+2) with a
+// one-texel border copied from the neighbouring face, so hardware bilinear
+// filtering blends across cube seams instead of stopping at them.
+export const atlasSize = (N) => [3 * (N + 2), 2 * (N + 2)];
+
+function atlasMap(g) {
+  if (g.atlasMap) return g.atlasMap;
+  const N = g.N, P = N + 2, [W, H] = atlasSize(N);
+  const map = new Int32Array(W * H);
+  const d = [0, 0, 0];
   for (let f = 0; f < 6; f++) {
-    const ox = (f % 3) * N, oy = Math.floor(f / 3) * N;
-    for (let y = 0; y < N; y++)
-      for (let x = 0; x < N; x++) {
-        const i = f * N * N + y * N + x;
-        const o = ((oy + y) * W + ox + x) * 4;
-        out[o] = channels[0][i]; out[o + 1] = channels[1][i];
-        out[o + 2] = channels[2][i]; out[o + 3] = channels[3][i];
+    const ox = (f % 3) * P, oy = Math.floor(f / 3) * P;
+    for (let y = -1; y <= N; y++)
+      for (let x = -1; x <= N; x++) {
+        let i;
+        if (x >= 0 && y >= 0 && x < N && y < N) i = f * N * N + y * N + x;
+        else {
+          faceToDir(f, ((x + 0.5) / N) * 2 - 1, ((y + 0.5) / N) * 2 - 1, d);
+          i = cellOf(g, d[0], d[1], d[2]);
+        }
+        map[(oy + y + 1) * W + ox + x + 1] = i;
       }
+  }
+  return (g.atlasMap = map);
+}
+
+// Pack per-cell values (4 channels) into the bordered face atlas.
+export function packAtlas(g, channels, out) {
+  const map = atlasMap(g);
+  const [c0, c1, c2, c3] = channels;
+  for (let t = 0, o = 0; t < map.length; t++, o += 4) {
+    const i = map[t];
+    out[o] = c0[i]; out[o + 1] = c1[i]; out[o + 2] = c2[i]; out[o + 3] = c3[i];
   }
   return out;
 }
