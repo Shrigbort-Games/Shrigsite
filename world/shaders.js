@@ -326,15 +326,32 @@ void main() {
     float iceCore = smoothstep(0.1, 1.1, hitA.a);
     float snow = max(iceAmt, smoothstep(0.24, 0.12, hitA.g) * smoothstep(0.6, 1.4, hitA.r) * 0.7);
     base = mix(base, vec3(0.5, 0.56, 0.62) + 0.4 * iceCore, snow);
-    float jitter = hash3(floor(hitC / uVox)) * 0.12 - 0.06;
+    // Smooth terrain normal from the height field around the hit: light
+    // follows the real slope, not each cube's faces.
+    vec3 t1 = normalize(cross(up, abs(up.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 t2 = cross(up, t1);
+    float e = uVox * 2.5;
+    vec4 Ad;
+    float h0 = surfaceR(up, Ad);
+    float h1 = surfaceR(normalize(up + t1 * e), Ad);
+    float h2 = surfaceR(normalize(up + t2 * e), Ad);
+    vec3 sn = normalize(up - t1 * (h1 - h0) / e - t2 * (h2 - h0) / e);
+    // Steep, broken ground: fade out the per-cube detail there.
+    float steep = smoothstep(0.08, 0.45, 1.0 - dot(sn, up));
+    float level = 1.0 - steep;
+    float jitter = (hash3(floor(hitC / uVox)) * 0.1 - 0.05) * level;
     base *= 1.0 + jitter;
-    float ao = mix(0.55, 1.0, smoothstep(3.0 * uVox, 0.0, hitDepth));
-    // Faces facing up the local vertical are brighter; blended smoothly so
-    // no line appears where the cube grid's 'up' axis changes.
-    float side = mix(0.8, 1.0, smoothstep(0.35, 0.95, abs(dot(hitN, up))));
+    float ao = mix(0.7, 1.0, smoothstep(3.0 * uVox, 0.0, hitDepth));
+    ao = mix(ao, 1.0, steep * 0.7);
+    // Cube faces facing up are a touch brighter: the voxel look, kept on
+    // level ground and softened on slopes.
+    float side = mix(mix(0.8, 1.0, smoothstep(0.35, 0.95, abs(dot(hitN, up)))), 1.0, steep * 0.8);
+    float diff = max(dot(sn, uSun), 0.0);
+    float day = smoothstep(-0.25, 0.25, dot(up, uSun));
+    vec3 light = vec3(1.0, 0.96, 0.88) * diff * 1.05 + vec3(0.12, 0.16, 0.26) * (0.35 + 0.65 * day);
     // High ground catches more light, so ranges stand out.
     float alt = smoothstep(1.0, 1.06, length(hitC));
-    col = base * sunLight(hitN, up) * ao * side * mix(1.15 + 0.45 * alt, 1.0, snow);
+    col = base * light * ao * side * mix(1.15 + 0.45 * alt, 1.0, snow);
     surfP = hitC;
   } else if (tSea.x > 0.0) {
     vec3 sp = ro + rd * tSea.x;

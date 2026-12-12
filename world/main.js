@@ -34,13 +34,14 @@ export function mountWorld(root) {
   const worker = new Worker(new URL("./sim.worker.js", import.meta.url), { type: "module" });
   const N = coarse ? 64 : 80;
   worker.postMessage({ type: "init", seed: q.has("seed") ? +q.get("seed") : (Math.random() * 2 ** 31) | 0, N, stepsPerSec: SPEEDS[speedKey] });
-  let stats = null, visible = true;
+  let stats = null, visible = true, revealAt = 0;
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.type !== "frame") return;
     renderer.upload(m);
     stats = m;
     worker.postMessage({ type: "return", a: m.a, b: m.b, c: m.c }, [m.a.buffer, m.b.buffer, m.c.buffer]);
+    if (!revealAt) revealAt = performance.now();
     root.classList.add("world-ready");
   };
 
@@ -187,7 +188,7 @@ export function mountWorld(root) {
       const lens = 0.526 / ((wide ? 0.62 : Math.min(0.5, 0.72 * aspect)) * zoom);
       const centre = 1 - Math.min(1, (zoom - 1) / 1.2);
       renderer.draw({
-        vox: T.vox, steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: q.get("clouds") !== "0",
+        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: q.get("clouds") !== "0",
         invRot: R.flat(), sun, offset: wide ? [0.34 * centre, 0] : [0, -0.12 * centre],
       });
     }
@@ -198,6 +199,16 @@ export function mountWorld(root) {
   }
   raf = requestAnimationFrame(frame);
 }
+
+// Load-in: the planet arrives as a handful of chunky blocks and refines,
+// step by step, down to the tier's voxel size.
+const REVEAL_FROM = 1 / 10, REVEAL_SECS = 2.4, REVEAL_LEVELS = 9;
+function revealVox(vox, t) {
+  if (REDUCED || t >= REVEAL_SECS) return vox;
+  const k = Math.floor(Math.max(0, t / REVEAL_SECS) * REVEAL_LEVELS) / REVEAL_LEVELS;
+  return Math.exp(Math.log(REVEAL_FROM) + (Math.log(vox) - Math.log(REVEAL_FROM)) * k); // equal ratio per step
+}
+const REDUCED = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function resize(canvas, scale) {
   const dpr = Math.min(devicePixelRatio || 1, 2) * scale;
