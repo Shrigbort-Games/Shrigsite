@@ -80,7 +80,7 @@
 <body>
   <header class="hero" data-world>
     <canvas aria-label="A voxel planet whose continents drift, ice comes and goes, and life spreads as time passes. Drag to turn it."></canvas>
-    <img class="world-poster" src="/assets/world-poster.jpg" alt="">
+    <img class="world-poster" data-src="/assets/world-poster.jpg" alt="">
     <div class="wrap hero-text">
       <h1 class="mark">Shrigbort Studios</h1>
       <p class="about">We make games.</p>
@@ -128,7 +128,7 @@
   <script type="module">
     import { mountWorld } from "/world/main.js";
     try { mountWorld(document.querySelector("[data-world]")); }
-    catch (e) { console.error(e); document.querySelector("[data-world]").classList.add("world-fallback"); }
+    catch (e) { console.error(e); const r = document.querySelector("[data-world]"); r.classList.add("world-fallback"); const im = r.querySelector(".world-poster"); im.src = im.dataset.src; }
   </script>
 </body>
 </html>

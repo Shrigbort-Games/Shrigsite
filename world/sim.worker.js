@@ -10,17 +10,17 @@ let lastPost = 0, dirty = true;
 
 function buffers() {
   const n = 3 * s.g.N * 2 * s.g.N * 4;
-  return pool.pop() || [new Float32Array(n), new Float32Array(n)];
+  return pool.pop() || [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
 }
 
 function post() {
   if (!pool.length && lastPost) return; // renderer hasn't returned buffers yet
-  const [a, b] = buffers();
-  pack(s, a, b);
+  const [a, b, c] = buffers();
+  pack(s, a, b, c);
   postMessage({
-    type: "frame", a, b, N: s.g.N, step: s.step, years: s.step * YEARS_PER_STEP,
+    type: "frame", a, b, c, N: s.g.N, step: s.step, years: s.step * YEARS_PER_STEP,
     sea: s.sea, iceFrac: s.iceFrac, seaIceFrac: s.seaIceFrac, landFrac: s.landFrac, rate,
-  }, [a.buffer, b.buffer]);
+  }, [a.buffer, b.buffer, c.buffer]);
   lastPost = performance.now();
   dirty = false;
 }
@@ -53,6 +53,6 @@ onmessage = (e) => {
     rate = m.stepsPerSec;
     dirty = true;
   } else if (m.type === "return") {
-    if (s && m.a.length === 3 * s.g.N * 2 * s.g.N * 4) pool.push([m.a, m.b]);
+    if (s && m.a.length === 3 * s.g.N * 2 * s.g.N * 4) pool.push([m.a, m.b, m.c]);
   }
 };

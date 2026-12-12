@@ -16,6 +16,7 @@ in vec2 vUv;
 out vec4 outColor;
 
 uniform sampler2D uA0, uA1, uB0, uB1; // previous / current sim atlases
+uniform sampler2D uC0, uC1;           // crust birth position + mountain building
 uniform sampler3D uNoise;
 uniform float uMix, uN, uVox, uMaxR, uTime, uCloudT, uAspect, uZoom;
 uniform int uSteps;
@@ -52,16 +53,42 @@ vec2 atlasUV(vec3 d) {
 
 vec4 simA(vec2 uv) { return mix(texture(uA0, uv), texture(uA1, uv), uMix); }
 vec4 simB(vec2 uv) { return mix(texture(uB0, uv), texture(uB1, uv), uMix); }
+vec4 simC(vec2 uv) { return mix(texture(uC0, uv), texture(uC1, uv), uMix); }
 
 float noise(vec3 p) { return texture(uNoise, p).r; }
+
+// Terrain radius in direction d (unit). Below sea level returns < 1.
+vec3 hash33(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+// Distance to the nearest scattered point (cellular noise), 2×2×2 cells.
+float cells(vec3 p) {
+  vec3 b = floor(p - 0.5);
+  float m = 9.0;
+  for (int i = 0; i < 8; i++) {
+    vec3 c = b + vec3(float(i & 1), float((i >> 1) & 1), float(i >> 2));
+    vec3 o = c + 0.15 + 0.7 * hash33(c);
+    vec3 v = o - p;
+    m = min(m, dot(v, v));
+  }
+  return sqrt(m);
+}
 
 // Terrain radius in direction d (unit). Below sea level returns < 1.
 float surfaceR(vec3 d, out vec4 A) {
   vec2 uv = atlasUV(d);
   A = simA(uv);
+  // Terrain detail is laid out on the crust, not the globe: o is where this
+  // crust was born, so ranges and coasts travel with their continent.
+  vec4 Cr = simC(uv);
+  vec3 o = normalize(Cr.xyz + d * 1e-4);
+  float oro = Cr.w;
   // Fractal coastline: the sim's coast is a few hundred km wide per cell,
   // so roughen where land meets water below that scale.
-  float h = A.r + (noise(d * 0.55) - 0.5) * 0.9 + (noise(d * 1.6) - 0.5) * 0.45;
+  float h = A.r + (noise(o * 0.55) - 0.5) * 0.9 + (noise(o * 1.6) - 0.5) * 0.45;
   if (h <= 0.0) {
     // Floating ice: shelves and pack ice stand as blocks above the sea,
     // thickest at the core, ragged at the edge.
@@ -70,14 +97,52 @@ float surfaceR(vec3 d, out vec4 A) {
     return 1.0 + h * 0.002 - 0.01;
   }
   float relief = smoothstep(0.0, 0.5, h);
-  float hills = (noise(d * 0.8 + 7.0) - 0.35) * 0.018 + (noise(d * 2.4) - 0.5) * 0.006;
+
+  // Regions: a slow field gives each part of a continent its own character,
+  // from flat plains to broken highlands.
+  float region = noise(o * 0.22 + 40.0);
+  // Plate collisions leave the land around them broken and high.
+  float rugged = mix(0.35, 1.9, smoothstep(0.25, 0.8, region)) + 1.4 * oro;
+  float hills = ((noise(o * 0.8 + 7.0) - 0.35) * 0.018 + (noise(o * 2.4) - 0.5) * 0.007) * rugged;
+
   // Ridged mountain belts: strongest where the sim has raised the crust,
   // plus old worn ranges scattered across every continent.
-  float ridge = 1.0 - abs(2.0 * noise(d * 0.9 + 3.0) - 1.0);
-  ridge = ridge * ridge * ridge * (0.7 + 0.3 * noise(d * 2.8 + 1.0));
-  float belt = smoothstep(0.35, 1.6, h) + 0.45 * smoothstep(0.55, 0.72, noise(d * 0.3 + 11.0));
+  float ridge = 1.0 - abs(2.0 * noise(o * 0.9 + 3.0) - 1.0);
+  ridge = ridge * ridge * ridge * (0.7 + 0.3 * noise(o * 2.8 + 1.0));
+  float belt = smoothstep(0.35, 1.6, h) + 0.45 * smoothstep(0.55, 0.72, noise(o * 0.3 + 11.0)) + 1.2 * oro;
   float peaks = ridge * min(belt, 1.3) * 0.06;
-  return 1.0 + LAND_BASE + h * KM * 1.4 + max(hills, -0.002) * relief + peaks * relief + A.a * ICE_KM;
+
+  float lift = max(hills, -0.002) * relief + peaks * relief;
+
+  // Mesa country: the ground breaks into flat-topped steps.
+  float mesa = smoothstep(0.62, 0.7, noise(o * 0.35 + 33.0));
+  if (mesa > 0.0) {
+    float step = 0.0075;
+    lift = mix(lift, floor((lift + 0.01) / step) * step, mesa);
+  }
+
+  // Deserts get dune fields; forests a lumpy canopy of trees.
+  float t = A.g, m = A.b;
+  float desert = smoothstep(0.45, 0.6, t) * smoothstep(0.32, 0.18, m);
+  if (desert > 0.0) {
+    float w = dot(o, vec3(0.6, 0.2, 0.77)) * 260.0 + noise(o * 3.0) * 9.0;
+    float dune = 0.5 + 0.5 * sin(w);
+    lift += dune * dune * 0.0035 * desert;
+  }
+  float forest = smoothstep(0.42, 0.6, m) * smoothstep(0.25, 0.4, t) * relief;
+  if (forest > 0.0) lift += (noise(o * 11.0) - 0.35) * 0.0045 * forest;
+
+  // Pitted ground: rare small regions riddled with clusters of round holes
+  // (sinkholes, collapsed karst).
+  float pitted = smoothstep(0.74, 0.8, noise(o * 0.6 + 21.0)) * relief;
+  if (pitted > 0.0) {
+    float c = cells(o * 85.0);
+    float pit = 1.0 - smoothstep(0.18, 0.34, c);
+    float rim = smoothstep(0.3, 0.38, c) * (1.0 - smoothstep(0.38, 0.5, c));
+    lift += (rim * 0.002 - pit * 0.009) * pitted;
+  }
+
+  return 1.0 + LAND_BASE + h * KM * 1.4 + lift + A.a * ICE_KM;
 }
 
 vec2 sphere(vec3 ro, vec3 rd, float r) {
@@ -172,6 +237,15 @@ vec3 phosphor(vec3 c) {
   return mix(g, vec3(0.83, 1.0, 0.92), smoothstep(0.9, 1.2, L));
 }
 
+// Final grade: real colour, lightened and washed with the phosphor green,
+// so the planet keeps its hues but sits in the game's palette.
+vec3 grade(vec3 c) {
+  vec3 tone = c * 1.25 / (1.0 + 0.35 * c);
+  float l = dot(tone, vec3(0.3, 0.55, 0.15));
+  tone = max(mix(vec3(l), tone, 1.35), 0.0); // a touch more saturation
+  return mix(phosphor(c), pow(tone, vec3(0.9)), 0.68) + vec3(0.0, 0.01, 0.006);
+}
+
 void main() {
   vec2 p = vUv - uOffset;
   p.x *= uAspect;
@@ -190,7 +264,7 @@ void main() {
   float sunSide = smoothstep(-0.4, 0.6, dot(limbUp, uSun));
   if (dmin > 1.0) col += vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.028) * (0.15 + 0.85 * sunSide) * 0.9;
 
-  if (tOuter.x < 0.0) { outColor = vec4(phosphor(col), 1.0); return; }
+  if (tOuter.x < 0.0) { outColor = vec4(grade(col), 1.0); return; }
 
   vec2 tShell = sphere(ro, rd, uMaxR);
   vec2 tSea = sphere(ro, rd, 1.0);
@@ -264,8 +338,10 @@ void main() {
     vec3 up = normalize(sp);
     // Colour the sea per voxel column so shallows read as blocks too.
     vec3 q = normalize((floor(sp / uVox) + 0.5) * uVox);
-    vec4 A = simA(atlasUV(q));
-    A.r += (noise(q * 0.55) - 0.5) * 0.9 + (noise(q * 1.6) - 0.5) * 0.45;
+    vec2 quv = atlasUV(q);
+    vec4 A = simA(quv);
+    vec3 qo = normalize(simC(quv).xyz + q * 1e-4);
+    A.r += (noise(qo * 0.55) - 0.5) * 0.9 + (noise(qo * 1.6) - 0.5) * 0.45;
     float depth = -A.r;
     float shallow = smoothstep(0.5, 0.0, depth);
     vec3 water = mix(vec3(0.05, 0.12, 0.3), vec3(0.15, 0.42, 0.5), shallow);
@@ -303,5 +379,5 @@ void main() {
   vec4 cl = uClouds > 0.5 ? traceClouds(ro, rd, tHit) : vec4(0.0);
   col = col * (1.0 - cl.a) + cl.rgb;
 
-  outColor = vec4(phosphor(col), 1.0);
+  outColor = vec4(grade(col), 1.0);
 }`;

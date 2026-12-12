@@ -17,11 +17,12 @@ export function createRenderer(canvas) {
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
   const U = {};
-  for (const n of ["uA0", "uA1", "uB0", "uB1", "uNoise", "uMix", "uN", "uVox", "uMaxR", "uTime", "uCloudT",
+  for (const n of ["uA0", "uA1", "uB0", "uB1", "uC0", "uC1", "uNoise", "uMix", "uN", "uVox", "uMaxR", "uTime", "uCloudT",
     "uAspect", "uZoom", "uSteps", "uClouds", "uInvRot", "uSun", "uOffset"]) U[n] = gl.getUniformLocation(prog, n);
 
   // Textures: units 0..3 are the atlases (A0, B0, A1, B1 by slot), 4 is noise.
   const tex = [0, 1, 2, 3].map(() => makeTex(gl));
+  const ctex = [0, 1].map(() => makeTex(gl)); // crust coords, prev/cur
   let cur = 0; // tex[cur*2], tex[cur*2+1] hold the newest atlases
   let N = 0, maxR = 1.03, blendStart = 0, blendDur = 150, haveFrames = 0;
   const noise = makeNoise(gl);
@@ -30,7 +31,7 @@ export function createRenderer(canvas) {
     const W = 3 * frame.N, H = 2 * frame.N;
     if (frame.N !== N) {
       N = frame.N;
-      for (const t of tex) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, H, 0, gl.RGBA, gl.FLOAT, null); }
+      for (const t of [...tex, ...ctex]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, H, 0, gl.RGBA, gl.FLOAT, null); }
       haveFrames = 0;
     }
     cur ^= 1;
@@ -38,11 +39,13 @@ export function createRenderer(canvas) {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, frame.a);
     gl.bindTexture(gl.TEXTURE_2D, tex[cur * 2 + 1]);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, frame.b);
+    gl.bindTexture(gl.TEXTURE_2D, ctex[cur]);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, frame.c);
     // Highest point bounds the shell the rays search.
     let hmax = 0;
     const a = frame.a;
     for (let i = 0; i < a.length; i += 4) { const h = a[i] * KM + a[i + 3] * ICE_KM; if (h > hmax) hmax = h; }
-    maxR = 1 + LAND_BASE + hmax * 1.4 + 0.08;
+    maxR = 1 + LAND_BASE + hmax * 1.4 + 0.1;
     const now = performance.now();
     blendDur = haveFrames ? Math.min(400, Math.max(60, now - blendStart)) : 1;
     blendStart = now;
@@ -58,6 +61,8 @@ export function createRenderer(canvas) {
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_3D, noise);
     gl.uniform1i(U.uA0, 0); gl.uniform1i(U.uA1, 1); gl.uniform1i(U.uB0, 2); gl.uniform1i(U.uB1, 3);
     gl.uniform1i(U.uNoise, 4);
+    bind(gl, 5, ctex[prev]); bind(gl, 6, ctex[cur]);
+    gl.uniform1i(U.uC0, 5); gl.uniform1i(U.uC1, 6);
     gl.uniform1f(U.uMix, mixT);
     gl.uniform1f(U.uN, N);
     gl.uniform1f(U.uVox, view.vox);

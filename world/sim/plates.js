@@ -25,7 +25,10 @@ export function newPlate(rng, cellAngle) {
   return { axis: randomAxis(rng), speed: (0.1 + rng() * 0.22) * cellAngle, theta: 0 };
 }
 
-const FIELDS = ["elev", "cont", "age", "ice", "veg"];
+// Carried with the crust. ox/oy/oz: where this crust was born, so terrain
+// detail rides along with it; oro: mountain building from collisions.
+const FIELDS = ["elev", "cont", "age", "ice", "veg", "ox", "oy", "oz", "oro"];
+const EXTRA = ["ox", "oy", "oz", "oro"];
 
 export function initPlates(s) {
   const C = s.g.C;
@@ -97,16 +100,19 @@ export function stepPlates(s) {
       if (fresh) {
         elev[i] = ref.elev[win]; cont[i] = ref.cont[win]; age[i] = ref.age[win];
         ice[i] = ref.ice[win]; veg[i] = ref.veg[win];
+        for (const f of EXTRA) s[f][i] = ref[f][win];
       }
       if (hits > 1) {
-        if (contHits > 1) elev[i] += 0.09;           // continents collide: mountains
-        else if (contHits === 1) elev[i] += 0.03;    // ocean dives under: volcanic arc
-        else elev[i] += 0.012;                       // ocean-ocean: island arc
+        const oro = s.oro;
+        if (contHits > 1) { elev[i] += 0.09; oro[i] = Math.min(1, oro[i] + 0.06); }   // continents collide: mountains
+        else if (contHits === 1) { elev[i] += 0.03; oro[i] = Math.min(1, oro[i] + 0.03); } // ocean dives under: volcanic arc
+        else { elev[i] += 0.012; oro[i] = Math.min(1, oro[i] + 0.02); }                  // ocean-ocean: island arc
       }
     } else if (!gap[i]) {
       // Nothing here any more: a ridge opens and new sea floor forms.
       gap[i] = 1; src[i] = -1;
       elev[i] = -1.6; cont[i] = 0; age[i] = 0; ice[i] = 0; veg[i] = 0;
+      s.ox[i] = pos[i * 3]; s.oy[i] = pos[i * 3 + 1]; s.oz[i] = pos[i * 3 + 2]; s.oro[i] = 0;
     }
   }
 }
@@ -120,6 +126,7 @@ export function writeBack(s) {
     if (j < 0) continue;
     ref.elev[j] = s.elev[i]; ref.cont[j] = s.cont[i]; ref.age[j] = s.age[i];
     ref.ice[j] = s.ice[i]; ref.veg[j] = s.veg[i];
+    for (const f of EXTRA) ref[f][j] = s[f][i];
   }
 }
 

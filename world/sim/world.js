@@ -38,10 +38,10 @@ export function createWorld(seed = 1, N = 80) {
   const s = {
     g, rng, seed, step: 0,
     cellAngle: Math.PI / 2 / N,
-    plate: new Uint8Array(C), elev: F(), cont: F(), age: F(),
+    plate: new Uint8Array(C), elev: F(), cont: F(), age: F(), ox: F(), oy: F(), oz: F(), oro: F(),
     temp: F(), moist: F(), ice: F(), veg: F(),
     tmpPlate: new Uint8Array(C), tmpA: F(), tmpB: F(), tmpC: F(), tmpD: F(), tmpE: F(),
-    upwind: new Int32Array(C), mEff: F(), wobble: F(),
+    upwind: new Int32Array(C), mEff: F(), wobble: F(), wet: F(),
     sea: 0, landFrac: 0, iceFrac: 0, globalT: 0,
     nextReorg: 250, plates: [],
   };
@@ -73,9 +73,13 @@ export function createWorld(seed = 1, N = 80) {
   // Climate wobble: bends biome borders off the lines of latitude.
   const wob = waves(rng, 20, 2, 7);
   for (let i = 0; i < C; i++) s.wobble[i] = wob(g.pos[i * 3], g.pos[i * 3 + 1], g.pos[i * 3 + 2]) * 0.09;
+  // Broad wet and dry provinces, so forests and deserts sprawl.
+  const wetf = waves(rng, 14, 1.5, 4);
+  for (let i = 0; i < C; i++) s.wet[i] = wetf(g.pos[i * 3], g.pos[i * 3 + 1], g.pos[i * 3 + 2]) * 0.38;
   growPlates(s, P, rng);
   suture(s);
   aimPoles(s);
+  for (let i = 0; i < C; i++) { s.ox[i] = g.pos[i * 3]; s.oy[i] = g.pos[i * 3 + 1]; s.oz[i] = g.pos[i * 3 + 2]; }
   initPlates(s);
 
   // Prevailing winds by latitude band: trades and polar easterlies blow
@@ -134,7 +138,7 @@ function climate(s) {
     }
     moist[i] = m < 0 ? 0 : m > 1 ? 1 : m;
     const A = Math.abs(L);
-    let me = moist[i] * (1 - 0.38 * Math.exp(-(((A - 0.47) / 0.15) ** 2))) + 0.22 * Math.exp(-((L / 0.16) ** 2));
+    let me = s.wet[i] + moist[i] * (1 - 0.38 * Math.exp(-(((A - 0.47) / 0.15) ** 2))) + 0.22 * Math.exp(-((L / 0.16) ** 2));
     mEff[i] = me < 0 ? 0 : me > 1 ? 1 : me;
   }
 }
@@ -248,6 +252,7 @@ function surface(s) {
     v += 0.12 * (0.01 + nb * 0.25) * suit * (1 - v);
     v -= 0.04 * (1 - suit) * v;
     veg[i] = v < 0 ? 0 : v > 1 ? 1 : v;
+    s.oro[i] *= 0.997; // old ranges slowly wear smooth
   }
 }
 
@@ -274,7 +279,7 @@ export function step(s) {
 // Two atlases for the renderer:
 //   A = [height above sea (km), temperature, moisture, ice (km)]
 //   B = [r, g, b, vegetation]
-export function pack(s, outA, outB) {
+export function pack(s, outA, outB, outC) {
   const { g, elev, temp, mEff, ice, veg } = s;
   const C = g.C;
   const h = s.tmpA, r = s.tmpB, gg = s.tmpC, b = s.tmpD;
@@ -292,6 +297,8 @@ export function pack(s, outA, outB) {
   const v = s.tmpE;
   v.set(veg);
   packAtlas(g, [r, gg, b, v], outB);
+  //   C = [crust birth position xyz, mountain building]
+  if (outC) packAtlas(g, [s.ox, s.oy, s.oz, s.oro], outC);
 }
 
 const JIT = [[-0.05, -0.05], [0.05, -0.05], [-0.05, 0.05], [0.05, 0.05], [0, 0]];

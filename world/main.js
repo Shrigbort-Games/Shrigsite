@@ -15,7 +15,14 @@ const TIERS = [
 export function mountWorld(root) {
   const canvas = root.querySelector("canvas");
   const renderer = createRenderer(canvas);
-  if (!renderer) { root.classList.add("world-fallback"); return; }
+  if (!renderer) {
+    // No WebGL2: show the still poster, fetched only now so other visitors
+    // never download it.
+    root.classList.add("world-fallback");
+    const img = root.querySelector(".world-poster");
+    if (img && img.dataset.src) img.src = img.dataset.src;
+    return;
+  }
 
   const q = new URLSearchParams(location.search);
   const debug = q.has("debug");
@@ -33,7 +40,7 @@ export function mountWorld(root) {
     if (m.type !== "frame") return;
     renderer.upload(m);
     stats = m;
-    worker.postMessage({ type: "return", a: m.a, b: m.b }, [m.a.buffer, m.b.buffer]);
+    worker.postMessage({ type: "return", a: m.a, b: m.b, c: m.c }, [m.a.buffer, m.b.buffer, m.c.buffer]);
     root.classList.add("world-ready");
   };
 
