@@ -237,7 +237,19 @@
     ];
     // As the game's start screen does: the title, then the sea once the
     // game's face is in, or the glyph atlas is drawn in the fallback.
-    drawBanner(document.querySelector(".hero h1"));
+    const h1 = document.querySelector(".hero h1");
+    // On a narrow window the game's whole-pixel fit leaves the title tiny, and
+    // a pixelated shrink of its thin lines drops whole rows of them. Make it
+    // nearly the window's width there, and shrink it smoothly whenever the
+    // screen has fewer pixels than the drawing.
+    const tuneBanner = () => {
+      const c = h1.querySelector("canvas.banner");
+      if (!c) return;
+      if (innerWidth < 860) c.style.width = `${Math.round(innerWidth * 0.94)}px`;
+      const shrunk = c.getBoundingClientRect().width * devicePixelRatio < c.width;
+      c.style.imageRendering = shrunk ? "auto" : "pixelated";
+    };
+    drawBanner(h1).then(() => { tuneBanner(); addEventListener("resize", tuneBanner); });
     document.fonts.load('16px "Fixedsys Excelsior"').finally(() => startOcean(document.getElementById("ocean"), passages));
 
     document.getElementById("year").textContent = new Date().getFullYear();

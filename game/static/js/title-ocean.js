@@ -147,11 +147,14 @@ export function startOcean(canvas, passages) {
   }
 
   let lastStir = 0;
-  canvas.addEventListener("pointerdown", (e) => drop(e.clientX, e.clientY, DROP));
+  // canvas coordinates, not the window's: on a page that scrolls, the sea
+  // scrolls with it
+  const at = (e, depth) => { const b = canvas.getBoundingClientRect(); drop(e.clientX - b.left, e.clientY - b.top, depth); };
+  canvas.addEventListener("pointerdown", (e) => at(e, DROP));
   canvas.addEventListener("pointermove", (e) => {
     if (!(e.buttons & 1) || T - lastStir < 0.05) return;
     lastStir = T;
-    drop(e.clientX, e.clientY, DROP * 0.35);
+    at(e, DROP * 0.35);
   });
 
   // --- layout
