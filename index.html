@@ -17,15 +17,16 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://shrigsite.vercel.app/assets/og-studio.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Crect x='2' y='2' width='28' height='28' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' fill='%23fff' text-anchor='middle'%3ES%3C/text%3E%3C/svg%3E">
-  <link rel="preload" href="/game/static/font/ShareTechMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="/fonts/PressStart2P-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/PixelifySans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/retro.css">
   <style>
-    @font-face { font-family: "Share Tech Mono"; src: url("/game/static/font/ShareTechMono-Regular.ttf") format("truetype"); font-display: swap; }
-    :root { --bg: #000; --text: #f2f2f2; --muted: #8a8a8a; --line: #2a2a2a; }
+    :root { --bg: #000; --text: #f2f2f2; --muted: #8a8a8a; --line: #2a2a2a; --glow: 0 0 6px rgba(242, 242, 242, .18); }
     * { box-sizing: border-box; }
     body {
       margin: 0; background: var(--bg); color: var(--text);
-      font-family: "Share Tech Mono", ui-monospace, monospace;
-      font-size: 17px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+      font-family: var(--body); font-weight: 600;
+      font-size: 18px; line-height: 1.6; -webkit-font-smoothing: antialiased;
     }
     a { color: var(--text); }
     img { max-width: 100%; display: block; }
@@ -41,37 +42,44 @@
     .hero.world-fallback .world-bar { display: none; }
     .hero-text { position: relative; padding-top: 18vh; pointer-events: none; }
     .world-bar { position: absolute; left: 0; right: 0; bottom: 28px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; letter-spacing: 0.15em; text-transform: uppercase; }
-    .clock { font-variant-numeric: tabular-nums; }
-    .bar-right { display: flex; gap: 10px; align-items: center; }
-    /* Timescale keys: phosphor-green terminal buttons with a hard drop
-       shadow that presses in, faint scanlines and a glowing label. */
-    .recenter, .speeds button {
-      --phos: #57f7bd;
-      font: inherit; font-size: 13px; letter-spacing: 0.08em; line-height: 1;
-      color: rgba(87, 247, 189, .72); text-shadow: 0 0 6px rgba(87, 247, 189, .55);
-      background: #000 repeating-linear-gradient(0deg, rgba(87, 247, 189, .07) 0 1px, transparent 1px 3px);
-      border: 2px solid rgba(87, 247, 189, .55); border-radius: 0;
-      box-shadow: 3px 3px 0 rgba(87, 247, 189, .22);
+    .clock { font-family: var(--pixel); font-size: 10px; letter-spacing: 0.05em; font-variant-numeric: tabular-nums; text-shadow: var(--glow); }
+    .bar-right { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+    /* Keys: chunky pixel-font buttons with a hard drop shadow that presses
+       in, and faint scanlines. */
+    .key, .speeds button {
+      font-family: var(--pixel); font-weight: 400; font-size: 10px; letter-spacing: 0; line-height: 1; text-transform: uppercase;
+      color: #d8d8d8; text-shadow: var(--glow);
+      background: #000 repeating-linear-gradient(0deg, rgba(255, 255, 255, .05) 0 1px, transparent 1px 3px);
+      border: 2px solid #9a9a9a; border-radius: 0;
+      box-shadow: 3px 3px 0 #3a3a3a;
       min-width: 44px; height: 38px; padding: 0 10px; cursor: pointer;
       transition: transform .06s, box-shadow .06s, color .15s, border-color .15s;
     }
     .recenter { width: 38px; min-width: 38px; padding: 0; }
     .speeds { display: flex; gap: 8px; }
-    .recenter:hover, .speeds button:hover { color: var(--phos); border-color: var(--phos); }
-    .recenter:active, .speeds button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 rgba(87, 247, 189, .22); }
-    .speeds button[aria-pressed="true"] {
-      color: #001a10; text-shadow: none; border-color: var(--phos);
-      background: var(--phos) repeating-linear-gradient(0deg, rgba(0, 0, 0, .12) 0 1px, transparent 1px 3px);
-      box-shadow: 0 0 12px rgba(87, 247, 189, .45); transform: translate(2px, 2px);
+    .key:hover, .speeds button:hover { color: #fff; border-color: #fff; }
+    .key:active, .speeds button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #3a3a3a; }
+    .key[aria-pressed="true"], .speeds button[aria-pressed="true"] {
+      color: #000; text-shadow: none; border-color: #f2f2f2;
+      background: #f2f2f2 repeating-linear-gradient(0deg, rgba(0, 0, 0, .1) 0 1px, transparent 1px 3px);
+      box-shadow: 0 0 12px rgba(242, 242, 242, .25); transform: translate(2px, 2px);
     }
-    .recenter:focus-visible, .speeds button:focus-visible { outline: 2px dashed var(--phos); outline-offset: 3px; }
+    .key:focus-visible, .speeds button:focus-visible { outline: 2px dashed #f2f2f2; outline-offset: 3px; }
+    /* Monochrome slider: a pixel track with a square block for a thumb. */
+    .mono { display: flex; align-items: center; gap: 8px; font-family: var(--pixel); font-size: 9px; color: #bdbdbd; }
+    .mono input { -webkit-appearance: none; appearance: none; width: 96px; height: 14px; margin: 0; background: transparent; cursor: pointer; }
+    .mono input::-webkit-slider-runnable-track { height: 4px; background: repeating-linear-gradient(90deg, #9a9a9a 0 6px, #000 6px 8px); border: 0; }
+    .mono input::-moz-range-track { height: 4px; background: repeating-linear-gradient(90deg, #9a9a9a 0 6px, #000 6px 8px); border: 0; }
+    .mono input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 16px; margin-top: -6px; background: #f2f2f2; border: 2px solid #000; box-shadow: 2px 2px 0 #3a3a3a; border-radius: 0; }
+    .mono input::-moz-range-thumb { width: 10px; height: 14px; background: #f2f2f2; border: 2px solid #000; box-shadow: 2px 2px 0 #3a3a3a; border-radius: 0; }
+    .mono input:focus-visible { outline: 2px dashed #f2f2f2; outline-offset: 4px; }
     .world-debug { position: absolute; top: 8px; right: 8px; margin: 0; font-size: 12px; color: #7f7; background: rgba(0,0,0,.6); padding: 6px 8px; }
     @media (max-width: 700px) { .hero-text { padding-top: 9vh; } .hero { height: 84svh; } }
-    .mark { margin: 0; font-weight: normal; font-size: clamp(28px, 6vw, 52px); letter-spacing: 0.18em; text-transform: uppercase; line-height: 1.1; }
-    .about { margin: 20px 0 0; color: var(--muted); max-width: 520px; }
+    .mark { margin: 0; font-family: var(--pixel); font-weight: 400; font-size: clamp(22px, 4.4vw, 40px); letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15; text-shadow: 4px 4px 0 #333, 0 0 18px rgba(242, 242, 242, .22); }
+    .about { margin: 22px 0 0; max-width: 520px; color: var(--text); font-weight: 700; font-size: 22px; text-shadow: 2px 2px 0 #000, 0 0 10px #000, 0 0 18px rgba(0, 0, 0, .8); }
 
     .feed { padding: 64px 0 96px; }
-    .label { margin: 0 0 24px; color: var(--muted); font-size: 13px; letter-spacing: 0.25em; text-transform: uppercase; }
+    .label { margin: 0 0 24px; color: var(--muted); font-family: var(--pixel); font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; }
     .card { border: 1px solid var(--line); transition: border-color .2s; }
     .card + .card { margin-top: 32px; }
     .card:hover, .card:focus-within { border-color: var(--text); }
@@ -79,14 +87,14 @@
     .card img { width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; filter: grayscale(1) contrast(1.1); transition: filter .3s; border-bottom: 1px solid var(--line); }
     .card:hover img, .card:focus-within img { filter: none; }
     .card .body { padding: 20px 24px 24px; }
-    .meta { margin: 0; color: var(--muted); font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase; }
-    .card h2 { margin: 6px 0 8px; font-weight: normal; font-size: 26px; letter-spacing: 0.04em; }
+    .meta { margin: 0; color: var(--muted); font-family: var(--pixel); font-size: 9px; letter-spacing: 0.1em; line-height: 1.6; text-transform: uppercase; }
+    .card h2 { margin: 8px 0 10px; font-family: var(--pixel); font-weight: 400; font-size: 20px; letter-spacing: 0; line-height: 1.3; text-shadow: 3px 3px 0 #333; }
     .card p.pitch { margin: 0 0 16px; color: #c8c8c8; }
-    .more { font-size: 14px; letter-spacing: 0.15em; text-transform: uppercase; border-bottom: 1px solid currentColor; }
-    @media (max-width: 480px) { .mark { letter-spacing: 0.1em; } .card .body { padding: 16px 18px 20px; } }
+    .more { font-family: var(--pixel); font-size: 10px; letter-spacing: 0.05em; line-height: 2; text-transform: uppercase; border-bottom: 2px solid currentColor; }
+    @media (max-width: 480px) { .mark { letter-spacing: 0.02em; line-height: 1.4; } .card .body { padding: 16px 18px 20px; } }
     @media (prefers-reduced-motion: reduce) { .card, .card img { transition: none; } }
 
-    footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
+    footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--muted); font-size: 16px; }
     footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
   </style>
 </head>
@@ -96,17 +104,20 @@
     <img class="world-poster" data-src="/assets/world-poster.jpg" alt="">
     <div class="wrap hero-text">
       <h1 class="mark">Shrigbort Studios</h1>
-      <p class="about">We make games.</p>
+      <p class="about">We make games</p>
     </div>
     <div class="wrap world-bar">
       <span class="clock" data-world-clock aria-live="off">—</span>
       <span class="bar-right">
-      <button type="button" class="recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre">C</button>
+      <label class="mono">Mono <input type="range" min="0" max="100" value="32" data-world-mono aria-label="Monochrome amount"></label>
+      <button type="button" class="key" data-world-clouds aria-pressed="true" title="Show or hide the clouds">Clouds</button>
+      <button type="button" class="key" data-world-plates aria-pressed="false" title="Plate tectonics heat map">Plates</button>
+      <button type="button" class="key recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre">C</button>
       <span class="speeds" role="group" aria-label="Timescale">
         <button type="button" data-world-speed="pause" aria-label="Pause">❚❚</button>
-        <button type="button" data-world-speed="1">1×</button>
-        <button type="button" data-world-speed="4">4×</button>
-        <button type="button" data-world-speed="16">16×</button>
+        <button type="button" data-world-speed="1">1X</button>
+        <button type="button" data-world-speed="4">4X</button>
+        <button type="button" data-world-speed="16">16X</button>
       </span>
       </span>
     </div>

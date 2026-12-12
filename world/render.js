@@ -18,11 +18,13 @@ export function createRenderer(canvas) {
 
   const U = {};
   for (const n of ["uA0", "uA1", "uB0", "uB1", "uC0", "uC1", "uNoise", "uMix", "uN", "uVox", "uMaxR", "uTime", "uCloudT",
-    "uAspect", "uZoom", "uSteps", "uClouds", "uInvRot", "uSun", "uOffset"]) U[n] = gl.getUniformLocation(prog, n);
+    "uAspect", "uZoom", "uSteps", "uClouds", "uInvRot", "uSun", "uOffset", "uD0", "uD1", "uPlates", "uMono"]) U[n] = gl.getUniformLocation(prog, n);
 
-  // Textures: units 0..3 are the atlases (A0, B0, A1, B1 by slot), 4 is noise.
+  // Textures: units 0..3 are the atlases (A0, B0, A1, B1 by slot), 4 is noise,
+  // 5..6 crust coords, 7..8 the plate view.
   const tex = [0, 1, 2, 3].map(() => makeTex(gl));
   const ctex = [0, 1].map(() => makeTex(gl)); // crust coords, prev/cur
+  const dtex = [0, 1].map(() => makeTex(gl)); // plate tint + tectonic heat, prev/cur
   let cur = 0; // tex[cur*2], tex[cur*2+1] hold the newest atlases
   let N = 0, maxR = 1.03, blendStart = 0, blendDur = 150, haveFrames = 0;
   const noise = makeNoise(gl);
@@ -31,7 +33,7 @@ export function createRenderer(canvas) {
     const W = 3 * (frame.N + 2), H = 2 * (frame.N + 2); // bordered faces, see grid.js
     if (frame.N !== N) {
       N = frame.N;
-      for (const t of [...tex, ...ctex]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, H, 0, gl.RGBA, gl.FLOAT, null); }
+      for (const t of [...tex, ...ctex, ...dtex]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, H, 0, gl.RGBA, gl.FLOAT, null); }
       haveFrames = 0;
     }
     cur ^= 1;
@@ -41,6 +43,8 @@ export function createRenderer(canvas) {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, frame.b);
     gl.bindTexture(gl.TEXTURE_2D, ctex[cur]);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, frame.c);
+    gl.bindTexture(gl.TEXTURE_2D, dtex[cur]);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, frame.d);
     // Highest point bounds the shell the rays search.
     let hmax = 0;
     const a = frame.a;
@@ -64,6 +68,10 @@ export function createRenderer(canvas) {
     gl.uniform1i(U.uNoise, 4);
     bind(gl, 5, ctex[prev]); bind(gl, 6, ctex[cur]);
     gl.uniform1i(U.uC0, 5); gl.uniform1i(U.uC1, 6);
+    bind(gl, 7, dtex[prev]); bind(gl, 8, dtex[cur]);
+    gl.uniform1i(U.uD0, 7); gl.uniform1i(U.uD1, 8);
+    gl.uniform1f(U.uPlates, view.plates ? 1 : 0);
+    gl.uniform1f(U.uMono, view.mono ?? 0.32);
     gl.uniform1f(U.uMix, mixT);
     gl.uniform1f(U.uN, N);
     gl.uniform1f(U.uVox, view.vox);

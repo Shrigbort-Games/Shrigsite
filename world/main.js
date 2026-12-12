@@ -40,7 +40,7 @@ export function mountWorld(root) {
     if (m.type !== "frame") return;
     renderer.upload(m);
     stats = m;
-    worker.postMessage({ type: "return", a: m.a, b: m.b, c: m.c }, [m.a.buffer, m.b.buffer, m.c.buffer]);
+    worker.postMessage({ type: "return", a: m.a, b: m.b, c: m.c, d: m.d }, [m.a.buffer, m.b.buffer, m.c.buffer, m.d.buffer]);
     if (!revealAt) revealAt = performance.now();
     root.classList.add("world-ready");
   };
@@ -71,6 +71,34 @@ export function mountWorld(root) {
     setSpeed(k === "pause" && speedKey === "pause" ? resumeKey : k);
   });
   setSpeed(speedKey);
+
+  // Clouds on/off (?clouds=0 starts with them off).
+  let clouds = q.get("clouds") !== "0";
+  const cloudsBtn = root.querySelector("[data-world-clouds]");
+  cloudsBtn?.setAttribute("aria-pressed", String(clouds));
+  cloudsBtn?.addEventListener("click", () => { clouds = !clouds; cloudsBtn.setAttribute("aria-pressed", String(clouds)); });
+
+  // Plate view: a heat map of the tectonics (the worker only builds that
+  // atlas while it's shown).
+  let plates = false;
+  const platesBtn = root.querySelector("[data-world-plates]");
+  platesBtn?.addEventListener("click", () => {
+    plates = !plates;
+    platesBtn.setAttribute("aria-pressed", String(plates));
+    worker.postMessage({ type: "view", plates });
+  });
+
+  // Monochrome slider: 0 = true colour, 1 = pure aquamarine phosphor.
+  const monoIn = root.querySelector("[data-world-mono]");
+  let mono = 0.32;
+  try { const saved = localStorage.getItem("world-mono"); if (saved !== null) mono = Math.min(1, Math.max(0, +saved)); } catch {}
+  if (monoIn) {
+    monoIn.value = String(Math.round(mono * 100));
+    monoIn.addEventListener("input", () => {
+      mono = +monoIn.value / 100;
+      try { localStorage.setItem("world-mono", String(mono)); } catch {}
+    });
+  }
 
   // Rotation: one-finger / mouse drag with inertia; pinch (two fingers, or
   // a trackpad pinch) zooms. Slow spin when left alone.
@@ -188,7 +216,7 @@ export function mountWorld(root) {
       const lens = 0.526 / ((wide ? 0.62 : Math.min(0.5, 0.72 * aspect)) * zoom);
       const centre = 1 - Math.min(1, (zoom - 1) / 1.2);
       renderer.draw({
-        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: q.get("clouds") !== "0",
+        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: clouds && !plates, plates, mono: plates ? 0 : mono,
         invRot: R.flat(), sun, offset: wide ? [0.34 * centre, 0] : [0, -0.12 * centre],
       });
     }

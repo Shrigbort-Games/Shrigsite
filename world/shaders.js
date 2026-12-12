@@ -17,8 +17,10 @@ out vec4 outColor;
 
 uniform sampler2D uA0, uA1, uB0, uB1; // previous / current sim atlases
 uniform sampler2D uC0, uC1;           // crust birth position + mountain building
+uniform sampler2D uD0, uD1;           // plate view: plate tint rgb + tectonic heat
+uniform float uPlates;                // 1 = show the plate heat map
 uniform sampler3D uNoise;
-uniform float uMix, uN, uVox, uMaxR, uTime, uCloudT, uAspect, uZoom;
+uniform float uMix, uN, uVox, uMaxR, uTime, uCloudT, uAspect, uZoom, uMono;
 uniform int uSteps;
 uniform float uClouds;
 uniform mat3 uInvRot;   // view -> planet
@@ -57,6 +59,17 @@ vec2 atlasUV(vec3 d) {
 vec4 simA(vec2 uv) { return mix(texture(uA0, uv), texture(uA1, uv), uMix); }
 vec4 simB(vec2 uv) { return mix(texture(uB0, uv), texture(uB1, uv), uMix); }
 vec4 simC(vec2 uv) { return mix(texture(uC0, uv), texture(uC1, uv), uMix); }
+vec4 simD(vec2 uv) { return mix(texture(uD0, uv), texture(uD1, uv), uMix); }
+
+// Plate view: each plate a muted tint, boundaries and young mountain belts
+// glowing on a heat ramp (deep violet -> magenta -> orange -> pale yellow).
+vec3 heatRamp(float t) {
+  vec3 c0 = vec3(0.06, 0.02, 0.14), c1 = vec3(0.6, 0.06, 0.38), c2 = vec3(1.0, 0.42, 0.06), c3 = vec3(1.0, 0.95, 0.55);
+  return t < 0.33 ? mix(c0, c1, t / 0.33) : t < 0.66 ? mix(c1, c2, (t - 0.33) / 0.33) : mix(c2, c3, (t - 0.66) / 0.34);
+}
+vec3 plateColour(vec4 D) {
+  return mix(D.rgb, heatRamp(D.a), smoothstep(0.08, 0.4, D.a));
+}
 
 float noise(vec3 p) { return texture(uNoise, p).r; }
 
@@ -182,7 +195,7 @@ float cloudDensity(vec3 d, float lat) {
   // Wet belts (equator, mid-latitude storm tracks) are cloudier.
   float belt = 0.55 + 0.35 * exp(-pow(lat / 0.2, 2.0)) + 0.25 * exp(-pow((abs(lat) - 0.95) / 0.2, 2.0))
              - 0.25 * exp(-pow((abs(lat) - 0.45) / 0.12, 2.0));
-  return smoothstep(0.48, 0.78, n * belt + 0.14);
+  return smoothstep(0.45, 0.78, n * belt + 0.19);
 }
 
 // Volumetric clouds: a soft density field marched through a shell above the
@@ -205,10 +218,12 @@ vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
   for (int i = 0; i < STEPS; i++) {
     vec3 p = ro + rd * (t0 + (float(i) + jit) * dt);
     vec3 q = (floor(p / cv) + 0.5) * cv;
-    float r = length(q);
+    // Blocky across, smooth up and down: the height profile uses the true
+    // radius, so cloud tops seen edge-on at the limb have no stair-steps.
+    float r = length(p);
     float hf = (r - CLOUD_LO) / (CLOUD_HI - CLOUD_LO);
     if (hf < 0.0 || hf > 1.0) continue;
-    vec3 dir = q / r;
+    vec3 dir = normalize(q);
     float cov = cloudDensity(dir, asin(clamp(dir.y, -1.0, 1.0)));
     if (cov <= 0.0) continue;
     // Billows: 3D noise carves the tops; thick cover reaches higher.
@@ -224,8 +239,14 @@ vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
     T *= 1.0 - a;
     if (T < 0.04) break;
   }
-  float alpha = (1.0 - T) * 0.82;
-  return vec4(acc * 0.82, alpha);
+  // Grazing rays past the limb cross a long slab of cloud: thin them out
+  // toward the shell's top so the silhouette fades instead of cutting off.
+  float b = dot(ro, rd);
+  float dmin = length(ro - rd * b);
+  float limb = 1.0 - smoothstep(1.0, CLOUD_HI - 0.004, dmin) * 0.85;
+  limb *= 1.0 - smoothstep(CLOUD_HI - 0.02, CLOUD_HI, dmin);
+  float k = 0.82 * limb;
+  return vec4(acc * k, (1.0 - T) * k);
 }
 
 // Monochrome phosphor, after Age of Shrigbort 2's green (#5dffa6) nudged
@@ -240,13 +261,21 @@ vec3 phosphor(vec3 c) {
   return mix(g, vec3(0.83, 1.0, 0.92), smoothstep(0.9, 1.2, L));
 }
 
-// Final grade: real colour, lightened and washed with the phosphor green,
-// so the planet keeps its hues but sits in the game's palette.
+// Final grade: real colour washed with the phosphor green; uMono (the page's
+// slider) sets how far toward pure aquamarine monochrome it goes.
 vec3 grade(vec3 c) {
   vec3 tone = c * 1.25 / (1.0 + 0.35 * c);
   float l = dot(tone, vec3(0.3, 0.55, 0.15));
   tone = max(mix(vec3(l), tone, 1.35), 0.0); // a touch more saturation
-  return mix(phosphor(c), pow(tone, vec3(0.9)), 0.68) + vec3(0.0, 0.01, 0.006);
+  return mix(pow(tone, vec3(0.9)), phosphor(c), uMono) + vec3(0.0, 0.01, 0.006) * uMono;
+}
+
+// Space must be the page's own #000: the grade's green floor fades out as
+// the light goes to nothing, so the canvas has no visible edge.
+vec3 gradeOut(vec3 c) {
+  vec3 floor0 = grade(vec3(0.0));
+  float k = smoothstep(0.0, 0.04, dot(max(c, 0.0), vec3(1.0)));
+  return max(grade(c) - floor0 * (1.0 - k), 0.0);
 }
 
 void main() {
@@ -265,9 +294,11 @@ void main() {
   float dmin = length(closest);
   vec3 limbUp = closest / max(dmin, 1e-4);
   float sunSide = smoothstep(-0.4, 0.6, dot(limbUp, uSun));
-  if (dmin > 1.0) col += vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.028) * (0.15 + 0.85 * sunSide) * 0.9;
+  // The glow is atmosphere in front of anything beyond the limb, clouds
+  // included, so it is added last.
+  vec3 glow = dmin > 1.0 ? vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.034) * (0.15 + 0.85 * sunSide) * 0.9 : vec3(0.0);
 
-  if (tOuter.x < 0.0) { outColor = vec4(grade(col), 1.0); return; }
+  if (tOuter.x < 0.0) { outColor = vec4(gradeOut(glow), 1.0); return; }
 
   vec2 tShell = sphere(ro, rd, uMaxR);
   vec2 tSea = sphere(ro, rd, 1.0);
@@ -326,6 +357,7 @@ void main() {
     float iceCore = smoothstep(0.1, 1.1, hitA.a);
     float snow = max(iceAmt, smoothstep(0.24, 0.12, hitA.g) * smoothstep(0.6, 1.4, hitA.r) * 0.7);
     base = mix(base, vec3(0.5, 0.56, 0.62) + 0.4 * iceCore, snow);
+    if (uPlates > 0.5) { base = plateColour(simD(uv)) * 1.15; snow = 0.0; }
     // Smooth terrain normal from the height field around the hit: light
     // follows the real slope, not each cube's faces.
     vec3 t1 = normalize(cross(up, abs(up.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
@@ -389,6 +421,7 @@ void main() {
     float shallow = smoothstep(0.5, 0.0, depth);
     vec3 water = mix(vec3(0.05, 0.12, 0.3), vec3(0.15, 0.42, 0.5), shallow);
     float seaIce = smoothstep(0.0, 0.1, A.a) * 0.7;
+    if (uPlates > 0.5) { water = plateColour(simD(quv)) * 0.9; seaIce = 0.0; }
     // Waves: each water block gets its own tilt and brightness, drifting with
     // time, so the sea reads as moving voxels rather than glass.
     // Each block tilts on its own, easing between random facets over time,
@@ -424,9 +457,13 @@ void main() {
     // Cloud shadow on the ground.
     float lat = asin(clamp(up.y, -1.0, 1.0));
     col *= 1.0 - 0.3 * uClouds * cloudDensity(normalize(up + uSun * 0.02), lat);
-    // Haze toward the limb.
-    float limb = pow(1.0 - max(dot(up, -rd), 0.0), 3.0);
-    col = mix(col, vec3(0.35, 0.55, 0.95) * (0.2 + 0.8 * max(dot(up, uSun), 0.0)), limb * 0.45);
+    // Atmosphere, as seen from orbit: a thin blue in-scatter over the whole
+    // lit disk that thickens toward the limb, softening contrast with depth.
+    float mu = max(dot(up, -rd), 0.0);
+    float sunUp = max(dot(up, uSun), 0.0);
+    vec3 skyC = vec3(0.3, 0.5, 0.95) * (0.12 + 0.88 * sunUp);
+    float hz = 0.14 + 0.6 * pow(1.0 - mu, 2.2);
+    col = col * (1.0 - hz * 0.55) + skyC * hz * 0.5;
   }
 
   // Volumetric cloud blocks, in front of whatever the ray hit.
@@ -434,7 +471,7 @@ void main() {
   if (hit) tHit = length(hitC - ro);
   else if (tSea.x > 0.0) tHit = tSea.x;
   vec4 cl = uClouds > 0.5 ? traceClouds(ro, rd, tHit) : vec4(0.0);
-  col = col * (1.0 - cl.a) + cl.rgb;
+  col = col * (1.0 - cl.a) + cl.rgb + glow;
 
-  outColor = vec4(grade(col), 1.0);
+  outColor = vec4(gradeOut(col), 1.0);
 }`;

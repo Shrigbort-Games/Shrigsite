@@ -17,9 +17,9 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://shrigsite.vercel.app/assets/og-title.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000801'/%3E%3Crect x='2' y='2' width='28' height='28' fill='none' stroke='%239dffb5' stroke-width='2'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' fill='%23d2ff6a' text-anchor='middle'%3E2%3C/text%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap" rel="stylesheet">
+  <link rel="preload" href="/fonts/PressStart2P-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/PixelifySans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/retro.css">
   <link rel="stylesheet" href="/game/static/css/fonts.css">
   <style>
     :root {
@@ -41,8 +41,8 @@
       margin: 0;
       background: var(--bg);
       color: var(--text);
-      font-family: "Share Tech Mono", ui-monospace, monospace;
-      font-size: 17px;
+      font-family: var(--body); font-weight: 600;
+      font-size: 18px;
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
     }
@@ -96,7 +96,7 @@
     /* ---------- sections ---------- */
     section { padding: 96px 0; border-top: 1px solid #0f2219; }
     .kicker { color: var(--muted); text-transform: uppercase; letter-spacing: 3px; font-size: 13px; margin: 0 0 8px; }
-    h2 { font-family: "VT323", monospace; font-weight: normal; font-size: clamp(38px, 5vw, 56px); line-height: 1; margin: 0 0 20px; color: var(--accent); }
+    h2 { font-family: var(--pixel); font-weight: normal; font-size: clamp(22px, 3.4vw, 34px); line-height: 1.25; margin: 0 0 24px; color: var(--accent); text-shadow: 3px 3px 0 #0f2219; }
     h3 { font-weight: normal; color: var(--warn); font-size: 19px; margin: 0 0 8px; letter-spacing: 1px; }
     .lede { font-size: clamp(17px, 2vw, 20px); max-width: 760px; color: var(--text); }
     .lede em { color: var(--warn); font-style: normal; }
@@ -132,6 +132,11 @@
     footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 16px; }
     footer .contact { font-size: 17px; }
     footer strong { color: var(--accent); font-weight: normal; letter-spacing: 2px; text-transform: uppercase; }
+    /* Chunky pixel type for the small caps: nav, kickers, keys. */
+    nav .studio, nav ul a, .kicker, .btn, .world-tint button, .world-c, .hint, footer strong { font-family: var(--pixel); font-weight: normal; letter-spacing: 0.04em; }
+    nav .studio { font-size: 11px; } nav ul a { font-size: 10px; } .kicker { font-size: 10px; }
+    .btn { font-size: 12px; line-height: 1.4; } .world-tint button, .world-c { font-size: 10px; } .hint { font-size: 10px; } footer strong { font-size: 12px; }
+    h3 { font-weight: 700; }
   </style>
 </head>
 <body>

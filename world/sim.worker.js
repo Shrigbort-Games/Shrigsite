@@ -1,28 +1,28 @@
 // Runs the world simulation off the main thread and posts packed atlases.
-//   in:  {type:"init", seed, N, stepsPerSec}  {type:"speed", stepsPerSec}
-//        {type:"return", a, b}  (buffers handed back for reuse)
-//   out: {type:"frame", a, b, N, step, years, sea, iceFrac, landFrac}
+//   in:  {type:"init", seed, N, stepsPerSec}  {type:"speed", stepsPerSec}  {type:"view", plates}
+//        {type:"return", a, b, c, d}  (buffers handed back for reuse)
+//   out: {type:"frame", a, b, c, d, N, step, years, sea, iceFrac, landFrac}
 import { createWorld, step, pack, YEARS_PER_STEP } from "./sim/world.js";
 import { atlasSize } from "./sim/grid.js";
 const atlasLen = (N) => { const [W, H] = atlasSize(N); return W * H * 4; };
 
-let s = null, rate = 1, owed = 0, last = 0, pool = [];
+let s = null, wantPlates = false, rate = 1, owed = 0, last = 0, pool = [];
 const MAX_POSTS_PER_SEC = 20;
 let lastPost = 0, dirty = true;
 
 function buffers() {
   const n = atlasLen(s.g.N);
-  return pool.pop() || [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  return pool.pop() || [new Float32Array(n), new Float32Array(n), new Float32Array(n), new Float32Array(n)];
 }
 
 function post() {
   if (!pool.length && lastPost) return; // renderer hasn't returned buffers yet
-  const [a, b, c] = buffers();
-  pack(s, a, b, c);
+  const [a, b, c, d] = buffers();
+  pack(s, a, b, c, wantPlates ? d : null); // the plate atlas only when it's on screen
   postMessage({
-    type: "frame", a, b, c, N: s.g.N, step: s.step, years: s.step * YEARS_PER_STEP,
+    type: "frame", a, b, c, d, N: s.g.N, step: s.step, years: s.step * YEARS_PER_STEP,
     sea: s.sea, iceFrac: s.iceFrac, seaIceFrac: s.seaIceFrac, landFrac: s.landFrac, rate,
-  }, [a.buffer, b.buffer, c.buffer]);
+  }, [a.buffer, b.buffer, c.buffer, d.buffer]);
   lastPost = performance.now();
   dirty = false;
 }
@@ -51,10 +51,13 @@ onmessage = (e) => {
     lastPost = 0;
     post();
     tick();
+  } else if (m.type === "view") {
+    wantPlates = !!m.plates;
+    dirty = true;
   } else if (m.type === "speed") {
     rate = m.stepsPerSec;
     dirty = true;
   } else if (m.type === "return") {
-    if (s && m.a.length === atlasLen(s.g.N)) pool.push([m.a, m.b, m.c]);
+    if (s && m.a.length === atlasLen(s.g.N)) pool.push([m.a, m.b, m.c, m.d]);
   }
 };

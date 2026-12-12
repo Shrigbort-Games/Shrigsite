@@ -293,7 +293,7 @@ export function step(s) {
 // Two atlases for the renderer:
 //   A = [height above sea (km), temperature, moisture, ice (km)]
 //   B = [r, g, b, vegetation]
-export function pack(s, outA, outB, outC) {
+export function pack(s, outA, outB, outC, outD) {
   const { g, elev, temp, mEff, ice, veg } = s;
   const C = g.C;
   const h = s.tmpA, r = s.tmpB, gg = s.tmpC, b = s.tmpD;
@@ -313,6 +313,52 @@ export function pack(s, outA, outB, outC) {
   packAtlas(g, [r, gg, b, v], outB);
   //   C = [crust birth position xyz, mountain building]
   if (outC) packAtlas(g, [s.ox, s.oy, s.oz, s.oro], outC);
+  //   D = [plate tint rgb, tectonic heat] for the plate view
+  if (outD) packPlates(s, outD);
+}
+
+// Tectonic heat: how hard neighbouring plates grind against or pull away
+// from each other at their boundaries (relative surface velocity), plus the
+// mountain building the sim has recorded, spread a couple of cells so belts
+// read as bands. Each plate gets its own muted tint underneath.
+function packPlates(s, out) {
+  const { g, plate, plates } = s;
+  const { C, nbr, pos } = g;
+  const heat = s.tmpA, tmp = s.tmpB, pr = s.tmpC, pg = s.tmpD, pb = s.tmpE;
+  const vmax = 0.64 * s.cellAngle; // two of the fastest plates head-on
+  for (let i = 0; i < C; i++) {
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    const P = plates[plate[i]];
+    let act = 0;
+    if (P) {
+      for (let a = 0; a < 4; a++) {
+        const j = nbr[i * 4 + a], Q = plates[plate[j]];
+        if (!Q || plate[j] === plate[i]) continue;
+        // Surface velocity of each plate here: speed * (axis x p).
+        const [ax, ay, az] = P.axis, [bx, by, bz] = Q.axis;
+        const vx = P.speed * (ay * z - az * y) - Q.speed * (by * z - bz * y);
+        const vy = P.speed * (az * x - ax * z) - Q.speed * (bz * x - bx * z);
+        const vz = P.speed * (ax * y - ay * x) - Q.speed * (bx * y - by * x);
+        act = Math.max(act, 0.35 + 0.65 * Math.min(1, Math.hypot(vx, vy, vz) / vmax));
+      }
+    }
+    heat[i] = Math.max(act, Math.min(1, s.oro[i] * 1.6));
+    // A muted tint per plate, spread around the colour wheel.
+    const hue = ((plate[i] * 0.618034) % 1) * 6;
+    const c = [0, 0, 0];
+    for (let k = 0; k < 3; k++) { const d = Math.abs(((hue - k * 2 + 9) % 6) - 3); c[k] = Math.min(1, Math.max(0, d - 1)); }
+    pr[i] = 0.08 + 0.22 * c[0]; pg[i] = 0.08 + 0.22 * c[1]; pb[i] = 0.1 + 0.22 * c[2];
+  }
+  // Spread the boundaries into bands that fade with distance.
+  for (let pass = 0; pass < 3; pass++) {
+    tmp.set(heat);
+    for (let i = 0; i < C; i++) {
+      let m = tmp[i];
+      for (let a = 0; a < 4; a++) m = Math.max(m, tmp[nbr[i * 4 + a]] * 0.62);
+      heat[i] = m;
+    }
+  }
+  packAtlas(g, [pr, pg, pb, heat], out);
 }
 
 const JIT = [[-0.05, -0.05], [0.05, -0.05], [-0.05, 0.05], [0.05, 0.05], [0, 0]];
