@@ -88,17 +88,9 @@ export function mountWorld(root) {
     worker.postMessage({ type: "view", plates });
   });
 
-  // Monochrome slider: 0 = true colour, 1 = pure aquamarine phosphor.
-  const monoIn = root.querySelector("[data-world-mono]");
-  let mono = 0.32;
-  try { const saved = localStorage.getItem("world-mono"); if (saved !== null) mono = Math.min(1, Math.max(0, +saved)); } catch {}
-  if (monoIn) {
-    monoIn.value = String(Math.round(mono * 100));
-    monoIn.addEventListener("input", () => {
-      mono = +monoIn.value / 100;
-      try { localStorage.setItem("world-mono", String(mono)); } catch {}
-    });
-  }
+  // How far the planet is washed toward the aquamarine phosphor
+  // (0 = true colour, 1 = pure phosphor).
+  const mono = 0.72;
 
   // Rotation: one-finger / mouse drag with inertia; pinch (two fingers, or
   // a trackpad pinch) zooms. Slow spin when left alone.

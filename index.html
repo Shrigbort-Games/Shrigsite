@@ -65,14 +65,6 @@
       box-shadow: 0 0 12px rgba(242, 242, 242, .25); transform: translate(2px, 2px);
     }
     .key:focus-visible, .speeds button:focus-visible { outline: 2px dashed #f2f2f2; outline-offset: 3px; }
-    /* Monochrome slider: a pixel track with a square block for a thumb. */
-    .mono { display: flex; align-items: center; gap: 8px; font-family: var(--pixel); font-size: 9px; color: #bdbdbd; }
-    .mono input { -webkit-appearance: none; appearance: none; width: 96px; height: 14px; margin: 0; background: transparent; cursor: pointer; }
-    .mono input::-webkit-slider-runnable-track { height: 4px; background: repeating-linear-gradient(90deg, #9a9a9a 0 6px, #000 6px 8px); border: 0; }
-    .mono input::-moz-range-track { height: 4px; background: repeating-linear-gradient(90deg, #9a9a9a 0 6px, #000 6px 8px); border: 0; }
-    .mono input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 16px; margin-top: -6px; background: #f2f2f2; border: 2px solid #000; box-shadow: 2px 2px 0 #3a3a3a; border-radius: 0; }
-    .mono input::-moz-range-thumb { width: 10px; height: 14px; background: #f2f2f2; border: 2px solid #000; box-shadow: 2px 2px 0 #3a3a3a; border-radius: 0; }
-    .mono input:focus-visible { outline: 2px dashed #f2f2f2; outline-offset: 4px; }
     .world-debug { position: absolute; top: 8px; right: 8px; margin: 0; font-size: 12px; color: #7f7; background: rgba(0,0,0,.6); padding: 6px 8px; }
     @media (max-width: 700px) { .hero-text { padding-top: 9vh; } .hero { height: 84svh; } }
     .mark { margin: 0; font-family: var(--pixel); font-weight: 400; font-size: clamp(22px, 4.4vw, 40px); letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15; text-shadow: 4px 4px 0 #333, 0 0 18px rgba(242, 242, 242, .22); }
@@ -109,7 +101,6 @@
     <div class="wrap world-bar">
       <span class="clock" data-world-clock aria-live="off">—</span>
       <span class="bar-right">
-      <label class="mono">Mono <input type="range" min="0" max="100" value="32" data-world-mono aria-label="Monochrome amount"></label>
       <button type="button" class="key" data-world-clouds aria-pressed="true" title="Show or hide the clouds">Clouds</button>
       <button type="button" class="key" data-world-plates aria-pressed="false" title="Plate tectonics heat map">Plates</button>
       <button type="button" class="key recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre">C</button>

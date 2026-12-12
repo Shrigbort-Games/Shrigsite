@@ -342,7 +342,8 @@ function packPlates(s, out) {
         act = Math.max(act, 0.35 + 0.65 * Math.min(1, Math.hypot(vx, vy, vz) / vmax));
       }
     }
-    heat[i] = Math.max(act, Math.min(1, s.oro[i] * 1.6));
+    // Old ranges stay a dim violet; only live boundaries burn bright.
+    heat[i] = Math.max(act, 0.3 * Math.min(1, s.oro[i] * 1.6));
     // A muted tint per plate, spread around the colour wheel.
     const hue = ((plate[i] * 0.618034) % 1) * 6;
     const c = [0, 0, 0];

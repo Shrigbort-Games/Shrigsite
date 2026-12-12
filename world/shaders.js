@@ -31,6 +31,7 @@ const float PI = 3.14159265;
 const float LAND_BASE = 0.0035;  // first block above the waterline
 const float KM = 0.0062;         // radius per km of height (exaggerated)
 const float ICE_KM = 0.004;
+const float TERRAIN_TOP = 1.105;   // highest any ground reaches (render.js maxR)
 
 // Cube-sphere face lookup, mirroring world/sim/grid.js.
 vec2 atlasUV(vec3 d) {
@@ -158,7 +159,12 @@ float surfaceR(vec3 d, out vec4 A) {
     lift += (rim * 0.002 - pit * 0.009) * pitted;
   }
 
-  return 1.0 + LAND_BASE + h * KM * 1.4 + lift + A.a * ICE_KM;
+  float r = 1.0 + LAND_BASE + h * KM * 1.4 + lift + A.a * ICE_KM;
+  // The tallest ranges are squeezed under a ceiling (TERRAIN_TOP), so no
+  // peak ever stands above the clouds or out of the atmosphere.
+  const float KNEE = 1.075;
+  if (r > KNEE) r = KNEE + (TERRAIN_TOP - KNEE) * tanh((r - KNEE) / (TERRAIN_TOP - KNEE));
+  return r;
 }
 
 vec2 sphere(vec3 ro, vec3 rd, float r) {
@@ -202,14 +208,15 @@ float cloudDensity(vec3 d, float lat) {
 // land, sampled on a coarse voxel grid so they stay blocky, and jittered per
 // pixel so the march steps never show as layers. Returns premultiplied
 // colour and opacity.
-const float CLOUD_LO = 1.05, CLOUD_HI = 1.088;
+// The shell sits above TERRAIN_TOP's knee and well over the highest peak.
+const float CLOUD_LO = 1.08, CLOUD_HI = 1.15;
 vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
   vec2 tOut = sphere(ro, rd, CLOUD_HI);
   if (tOut.x < 0.0) return vec4(0.0);
   vec2 tIn = sphere(ro, rd, CLOUD_LO);
   float t0 = tOut.x, t1 = min(tLimit, tIn.x > 0.0 ? tIn.x : tOut.y);
   if (t1 <= t0) return vec4(0.0);
-  const int STEPS = 20;
+  const int STEPS = 28;
   float dt = (t1 - t0) / float(STEPS);
   float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float cv = uVox * 2.2;
@@ -232,7 +239,7 @@ vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
     float top = 0.25 + 0.75 * cov * (0.6 + 0.8 * billow);
     float dens = cov * smoothstep(0.0, 0.12, hf) * smoothstep(top, top - 0.25, hf);
     if (dens <= 0.0) continue;
-    float sigma = dens * dt * 320.0;
+    float sigma = dens * dt * 220.0;
     float a = 1.0 - exp(-sigma);
     float lit = (0.35 + 0.65 * max(dot(dir, uSun), 0.0)) * mix(0.6, 1.05, hf);
     acc += T * a * vec3(lit);
@@ -296,7 +303,7 @@ void main() {
   float sunSide = smoothstep(-0.4, 0.6, dot(limbUp, uSun));
   // The glow is atmosphere in front of anything beyond the limb, clouds
   // included, so it is added last.
-  vec3 glow = dmin > 1.0 ? vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.034) * (0.15 + 0.85 * sunSide) * 0.9 : vec3(0.0);
+  vec3 glow = dmin > 1.0 ? vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.055) * (0.15 + 0.85 * sunSide) * 0.9 : vec3(0.0);
 
   if (tOuter.x < 0.0) { outColor = vec4(gradeOut(glow), 1.0); return; }
 
@@ -358,20 +365,21 @@ void main() {
     float snow = max(iceAmt, smoothstep(0.24, 0.12, hitA.g) * smoothstep(0.6, 1.4, hitA.r) * 0.7);
     base = mix(base, vec3(0.5, 0.56, 0.62) + 0.4 * iceCore, snow);
     if (uPlates > 0.5) { base = plateColour(simD(uv)) * 1.15; snow = 0.0; }
-    // Smooth terrain normal from the height field around the hit: light
-    // follows the real slope, not each cube's faces.
-    vec3 t1 = normalize(cross(up, abs(up.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-    vec3 t2 = cross(up, t1);
+    // The slope around this cube, measured once at its column's centre so
+    // the whole cube shades evenly (measured at the hit point, the shading
+    // slid around inside each cube and smeared across edges like oil).
+    vec3 cu = normalize((floor(hitC / uVox) + 0.5) * uVox);
+    vec3 t1 = normalize(cross(cu, abs(cu.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 t2 = cross(cu, t1);
     float e = uVox * 2.5;
     vec4 Ad;
-    float h0 = surfaceR(up, Ad);
-    float h1 = surfaceR(normalize(up + t1 * e), Ad);
-    float h2 = surfaceR(normalize(up + t2 * e), Ad);
-    vec3 sn = normalize(up - t1 * (h1 - h0) / e - t2 * (h2 - h0) / e);
-    // Lighting reads the relief a little exaggerated, so low hills still model.
-    vec3 ln = normalize(up - (t1 * (h1 - h0) + t2 * (h2 - h0)) * (1.4 / e));
+    float h0 = surfaceR(cu, Ad);
+    float h1 = surfaceR(normalize(cu + t1 * e), Ad);
+    float h2 = surfaceR(normalize(cu + t2 * e), Ad);
+    vec3 sn = normalize(cu - t1 * (h1 - h0) / e - t2 * (h2 - h0) / e);
+    vec3 ln = sn;
     // Steep, broken ground: fade out the per-cube detail there.
-    float steep = smoothstep(0.08, 0.45, 1.0 - dot(sn, up));
+    float steep = smoothstep(0.08, 0.45, 1.0 - dot(sn, cu));
     float level = 1.0 - steep;
     float jitter = (hash3(floor(hitC / uVox)) * 0.1 - 0.05) * level;
     base *= 1.0 + jitter;
@@ -380,22 +388,21 @@ void main() {
     // Cube faces facing up are a touch brighter: the voxel look, kept on
     // level ground and softened on slopes.
     float side = mix(mix(0.9, 1.0, smoothstep(0.35, 0.95, abs(dot(hitN, up)))), 1.0, steep * 0.8);
-    // On level ground each cube's own faces take the sun, so blocks have a
-    // lit side and a shaded side; on slopes the smooth surface wins.
-    vec3 lnF = normalize(mix(ln, hitN, 0.18 * level));
+    // Each cube's own faces take the sun: no smoothing across blocks.
+    vec3 lnF = hitN;
     // Broad, soft sunlight: wrapped diffuse, so faces turned slightly away
     // still catch light the way a big bright sky lights real terrain.
     float diff = clamp((dot(lnF, uSun) + 0.45) / 1.45, 0.0, 1.0);
     // Faint, wide-penumbra sun shadows from the height field: only real
     // ridges shade their lee, and never into blackness.
     float sh = 1.0;
-    vec3 sT = normalize(uSun - up * dot(uSun, up) + 1e-5);
-    float sUp = max(dot(uSun, up), 0.05);
+    vec3 sT = normalize(uSun - cu * dot(uSun, cu) + 1e-5);
+    float sUp = max(dot(uSun, cu), 0.05);
     float slope = sUp / sqrt(max(1.0 - sUp * sUp, 0.02));
     for (int k = 1; k <= 4; k++) {
       float dist = uVox * float(k * k) * 2.5;
       float ray = h0 + dist * slope;
-      float clear = (ray - surfaceR(normalize(up + sT * dist), Ad)) / (dist * 1.0);
+      float clear = (ray - surfaceR(normalize(cu + sT * dist), Ad)) / (dist * 1.0);
       sh = min(sh, clamp(clear + 0.5, 0.0, 1.0));
     }
     sh = smoothstep(0.0, 1.0, sh);

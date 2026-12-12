@@ -70,3 +70,24 @@ test("atlas borders hold the neighbouring face's cells", () => {
   assert.ok(Number.isFinite(C[t * 4]));
   assert.notEqual(C[t * 4] + C[t * 4 + 1] * 7 + C[t * 4 + 2] * 13, C[edge * 4] + C[edge * 4 + 1] * 7 + C[edge * 4 + 2] * 13);
 });
+
+test("plates stay in solid pieces, not hundreds of specks", () => {
+  const s = createWorld(1, 48);
+  for (let n = 0; n < 1000; n++) step(s);
+  const { C, nbr } = s.g, plate = s.plate;
+  const seen = new Uint8Array(C);
+  let pieces = 0, specks = 0;
+  for (let i0 = 0; i0 < C; i0++) {
+    if (seen[i0]) continue;
+    pieces++;
+    let n = 0;
+    const st = [i0]; seen[i0] = 1;
+    while (st.length) {
+      const i = st.pop(); n++;
+      for (let a = 0; a < 4; a++) { const j = nbr[i * 4 + a]; if (!seen[j] && plate[j] === plate[i0]) { seen[j] = 1; st.push(j); } }
+    }
+    if (n < C * 0.004) specks++;
+  }
+  // Fragments can open up between rebases, but only a handful.
+  assert.ok(specks <= 6, `${specks} specks in ${pieces} pieces`);
+});

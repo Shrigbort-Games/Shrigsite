@@ -44,6 +44,7 @@ export function initPlates(s) {
 
 export function rebase(s) {
   const { ref } = s;
+  despeckle(s);
   ref.plate.set(s.plate);
   for (const f of FIELDS) ref[f].set(s[f]);
   for (const p of s.plates) if (p) p.theta = 0;
@@ -52,6 +53,40 @@ export function rebase(s) {
   s.since = 0;
   // The strain field drifts slowly; refresh it every fourth rebase.
   if (!s.strainAge || s.strainAge++ >= 3) { s.strainAge = 1; makeStrain(s); }
+}
+
+// Cells choose their plate one by one, and strain and wavy rifts leave
+// stray islands of one plate inside another. Any cut-off piece under 0.5%
+// of the globe goes to the plate that borders it most, so each plate stays
+// one solid shape (a whole plate that small is left for reorganise()).
+function despeckle(s) {
+  const { g, plate } = s;
+  const { C, nbr } = g;
+  const comp = s.tmpComp || (s.tmpComp = new Int32Array(C));
+  comp.fill(-1);
+  const total = new Int32Array(256);
+  for (let i = 0; i < C; i++) total[plate[i]]++;
+  const min = C * 0.005, stack = [], members = [];
+  for (let i0 = 0; i0 < C; i0++) {
+    if (comp[i0] >= 0) continue;
+    const k = plate[i0];
+    stack.push(i0); comp[i0] = i0; members.length = 0;
+    const votes = new Map();
+    while (stack.length) {
+      const i = stack.pop();
+      members.push(i);
+      for (let a = 0; a < 4; a++) {
+        const j = nbr[i * 4 + a];
+        if (plate[j] !== k) { votes.set(plate[j], (votes.get(plate[j]) || 0) + 1); continue; }
+        if (comp[j] < 0) { comp[j] = i0; stack.push(j); }
+      }
+    }
+    if (members.length >= min || members.length === total[k] || !votes.size) continue;
+    let best = k, bv = -1;
+    for (const [q, v] of votes) if (v > bv) { bv = v; best = q; }
+    for (const i of members) plate[i] = best;
+    total[k] -= members.length; total[best] += members.length;
+  }
 }
 
 // Plates are not perfectly rigid. A slow, swirling strain field (changing

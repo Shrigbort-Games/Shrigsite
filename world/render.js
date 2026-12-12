@@ -1,8 +1,6 @@
 // WebGL2 renderer: uploads sim atlases, draws the planet in one pass.
 import { VERT, FRAG } from "./shaders.js";
 
-const KM = 0.0062, LAND_BASE = 0.0035, ICE_KM = 0.004;
-
 export function createRenderer(canvas) {
   const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "high-performance" });
   if (!gl) return null;
@@ -26,7 +24,7 @@ export function createRenderer(canvas) {
   const ctex = [0, 1].map(() => makeTex(gl)); // crust coords, prev/cur
   const dtex = [0, 1].map(() => makeTex(gl)); // plate tint + tectonic heat, prev/cur
   let cur = 0; // tex[cur*2], tex[cur*2+1] hold the newest atlases
-  let N = 0, maxR = 1.03, blendStart = 0, blendDur = 150, haveFrames = 0;
+  let N = 0, maxR = 1.11, blendStart = 0, blendDur = 150, haveFrames = 0;
   const noise = makeNoise(gl);
 
   function upload(frame) {
@@ -45,11 +43,8 @@ export function createRenderer(canvas) {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, frame.c);
     gl.bindTexture(gl.TEXTURE_2D, dtex[cur]);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, frame.d);
-    // Highest point bounds the shell the rays search.
-    let hmax = 0;
-    const a = frame.a;
-    for (let i = 0; i < a.length; i += 4) { const h = a[i] * KM + a[i + 3] * ICE_KM; if (h > hmax) hmax = h; }
-    maxR = 1 + LAND_BASE + hmax * 1.4 + 0.1;
+    // The shell the rays search: just over the shader's TERRAIN_TOP (1.105).
+    maxR = 1.11;
     const now = performance.now();
     // Blend over the time between frames, so even 1 step/s glides.
     blendDur = haveFrames ? Math.min(2200, Math.max(60, now - blendStart)) : 1;
