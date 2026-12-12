@@ -81,20 +81,7 @@ float cells(vec3 p) {
 }
 
 // Terrain radius in direction d (unit). Below sea level returns < 1.
-// Coastline warp: the sim's cells are ~100 km across and plate motion smears
-// their edges into long straight runs, so the atlas is read through a
-// three-octave domain warp laid out on the crust (it travels with the plate).
-// Coasts come out ragged, with bays and headlands below the grid's scale.
-vec3 warpDir(vec3 d) {
-  vec3 o = normalize(simC(atlasUV(d)).xyz + d * 1e-4);
-  vec3 w = (texture(uNoise, o * 0.5 + 0.3).gba - 0.5) * 0.085
-         + (texture(uNoise, o * 1.5 + 0.7).gba - 0.5) * 0.034
-         + (texture(uNoise, o * 4.2 + 0.1).gba - 0.5) * 0.013;
-  return normalize(d + w - d * dot(w, d));
-}
-
 float surfaceR(vec3 d, out vec4 A) {
-  d = warpDir(d);
   vec2 uv = atlasUV(d);
   A = simA(uv);
   // Terrain detail is laid out on the crust, not the globe: o is where this
@@ -255,21 +242,11 @@ vec3 phosphor(vec3 c) {
 
 // Final grade: real colour, lightened and washed with the phosphor green,
 // so the planet keeps its hues but sits in the game's palette.
-// How much real colour survives the wash; the rest is phosphor green-blue.
-const float REAL = 0.25;
 vec3 grade(vec3 c) {
   vec3 tone = c * 1.25 / (1.0 + 0.35 * c);
   float l = dot(tone, vec3(0.3, 0.55, 0.15));
   tone = max(mix(vec3(l), tone, 1.35), 0.0); // a touch more saturation
-  return mix(phosphor(c), pow(tone, vec3(0.9)), REAL) + vec3(0.0, 0.01, 0.006);
-}
-
-// Space must be the page's own #000: the grade's green floor fades out as
-// the light goes to nothing, so the canvas has no visible edge.
-vec3 gradeOut(vec3 c) {
-  vec3 floor0 = mix(phosphor(vec3(0.0)), vec3(0.0), REAL) + vec3(0.0, 0.01, 0.006);
-  float k = smoothstep(0.0, 0.04, dot(max(c, 0.0), vec3(1.0)));
-  return max(grade(c) - floor0 * (1.0 - k), 0.0);
+  return mix(phosphor(c), pow(tone, vec3(0.9)), 0.68) + vec3(0.0, 0.01, 0.006);
 }
 
 void main() {
@@ -290,7 +267,7 @@ void main() {
   float sunSide = smoothstep(-0.4, 0.6, dot(limbUp, uSun));
   if (dmin > 1.0) col += vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.028) * (0.15 + 0.85 * sunSide) * 0.9;
 
-  if (tOuter.x < 0.0) { outColor = vec4(gradeOut(col), 1.0); return; }
+  if (tOuter.x < 0.0) { outColor = vec4(grade(col), 1.0); return; }
 
   vec2 tShell = sphere(ro, rd, uMaxR);
   vec2 tSea = sphere(ro, rd, 1.0);
@@ -340,7 +317,7 @@ void main() {
   vec3 surfP;
   if (hit) {
     vec3 up = normalize(hitC);
-    vec2 uv = atlasUV(warpDir(up));
+    vec2 uv = atlasUV(up);
     vec4 B = simB(uv);
     vec3 base = B.rgb;
     // Ice sheets, and snow on cold peaks.
@@ -381,7 +358,7 @@ void main() {
     vec3 up = normalize(sp);
     // Colour the sea per voxel column so shallows read as blocks too.
     vec3 q = normalize((floor(sp / uVox) + 0.5) * uVox);
-    vec2 quv = atlasUV(warpDir(q));
+    vec2 quv = atlasUV(q);
     vec4 A = simA(quv);
     vec3 qo = normalize(simC(quv).xyz + q * 1e-4);
     A.r += (noise(qo * 0.55) - 0.5) * 0.9 + (noise(qo * 1.6) - 0.5) * 0.45;
@@ -422,5 +399,5 @@ void main() {
   vec4 cl = uClouds > 0.5 ? traceClouds(ro, rd, tHit) : vec4(0.0);
   col = col * (1.0 - cl.a) + cl.rgb;
 
-  outColor = vec4(gradeOut(col), 1.0);
+  outColor = vec4(grade(col), 1.0);
 }`;
