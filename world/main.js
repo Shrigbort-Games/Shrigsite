@@ -200,13 +200,15 @@ export function mountWorld(root) {
   raf = requestAnimationFrame(frame);
 }
 
-// Load-in: the planet arrives as a handful of chunky blocks and refines,
-// step by step, down to the tier's voxel size.
-const REVEAL_FROM = 1 / 10, REVEAL_SECS = 2.4, REVEAL_LEVELS = 9;
+// Load-in: the planet arrives as chunky blocks that shrink continuously,
+// eased in and out, down to the tier's voxel size. The size moves in log
+// space so every moment sees the same proportional refinement.
+const REVEAL_FROM = 1 / 10, REVEAL_SECS = 2.6;
 function revealVox(vox, t) {
   if (REDUCED || t >= REVEAL_SECS) return vox;
-  const k = Math.floor(Math.max(0, t / REVEAL_SECS) * REVEAL_LEVELS) / REVEAL_LEVELS;
-  return Math.exp(Math.log(REVEAL_FROM) + (Math.log(vox) - Math.log(REVEAL_FROM)) * k); // equal ratio per step
+  const x = Math.max(0, t / REVEAL_SECS);
+  const e = x * x * x * (x * (x * 6 - 15) + 10); // smootherstep
+  return Math.exp(Math.log(REVEAL_FROM) + (Math.log(vox) - Math.log(REVEAL_FROM)) * e);
 }
 const REDUCED = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 

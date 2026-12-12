@@ -82,6 +82,10 @@ export function createWorld(seed = 1, N = 80) {
   for (let i = 0; i < C; i++) { s.ox[i] = g.pos[i * 3]; s.oy[i] = g.pos[i * 3 + 1]; s.oz[i] = g.pos[i * 3 + 2]; }
   s.strainField = [waves(rng, 8, 2, 5), waves(rng, 8, 2, 5), waves(rng, 8, 2, 5)];
   initPlates(s);
+  // Coastal character, laid out on the crust: where it is low the shore
+  // drowns into gulfs and bays, where it is high headlands stand. Its own
+  // generator, so existing seeds keep their continents.
+  s.coastField = waves(mulberry32(seed ^ 0x5bd1e995), 16, 5, 16);
 
   // Prevailing winds by latitude band: trades and polar easterlies blow
   // west, the mid-latitude westerlies blow east. Moisture comes from upwind.
@@ -184,6 +188,15 @@ function surface(s) {
     if (isCont) {
       // Rain and frost wear land down; high peaks faster.
       e += lap * (h > sea ? 0.022 : 0.02);
+      // Shorelines wander: ground next to the sea settles toward a height
+      // set by the crust's coastal field, so straight runs of coast break
+      // into drowned gulfs and standing headlands that travel with the plate.
+      let wet = false;
+      for (let a = 0; a < 4; a++) if (E[nbr[i * 4 + a]] <= sea) { wet = true; break; }
+      if (wet) {
+        const cf = s.coastField(s.ox[i], s.oy[i], s.oz[i]);
+        e += (sea + 0.3 + 2.2 * cf - e) * 0.04;
+      }
       e += (0.7 - e) * (e > 1.8 ? 0.0025 : 0.004);
       if (e > 9) e = 9;
     } else {
