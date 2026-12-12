@@ -40,12 +40,28 @@ export function mountWorld(root) {
   // Timescale buttons.
   const buttons = [...root.querySelectorAll("[data-world-speed]")];
   const clock = root.querySelector("[data-world-clock]");
+  // The pause button toggles: ❚❚ pauses, ▶ resumes the speed you had.
+  let resumeKey = speedKey === "pause" ? "1" : speedKey;
+  const pauseBtn = buttons.find((b) => b.dataset.worldSpeed === "pause");
   function setSpeed(k) {
+    if (k !== "pause") resumeKey = k;
     speedKey = k;
     worker.postMessage({ type: "speed", stepsPerSec: visible ? SPEEDS[k] : 0 });
-    for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.worldSpeed === k));
+    for (const b of buttons) {
+      if (b === pauseBtn) continue;
+      b.setAttribute("aria-pressed", String(b.dataset.worldSpeed === k));
+    }
+    if (pauseBtn) {
+      const paused = k === "pause";
+      pauseBtn.textContent = paused ? "▶" : "❚❚";
+      pauseBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
+      pauseBtn.setAttribute("aria-pressed", String(paused));
+    }
   }
-  for (const b of buttons) b.addEventListener("click", () => setSpeed(b.dataset.worldSpeed));
+  for (const b of buttons) b.addEventListener("click", () => {
+    const k = b.dataset.worldSpeed;
+    setSpeed(k === "pause" && speedKey === "pause" ? resumeKey : k);
+  });
   setSpeed(speedKey);
 
   // Rotation: one-finger / mouse drag with inertia; pinch (two fingers, or
@@ -114,7 +130,7 @@ export function mountWorld(root) {
     if (visible && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
   }
 
-  let last = performance.now(), ema = 16, cooldown = 0, cloudT = 0, t0 = last;
+  let last = performance.now(), ema = 16, cooldown = 0, cloudT = 0, waveT = 0;
   const dbg = debug ? Object.assign(document.createElement("pre"), { className: "world-debug" }) : null;
   if (dbg) root.appendChild(dbg);
 
@@ -145,13 +161,14 @@ export function mountWorld(root) {
         const e = homing.t * homing.t * (3 - 2 * homing.t);
         rot = slerp(homing.from, HOME, e);
         if (homing.t >= 1) homing = null;
-      } else if (spinning) {
+      } else if (spinning && speedKey !== "pause") {
         // Slow turn about the planet's own axis.
         rot = qnorm(qmul(rot, qaxis([0, 1, 0], dt * (reduced ? 0.02 : 0.06) / zoom)));
       }
     }
     // Weather runs on the same clock as the world: 4× time, 4× weather.
     cloudT += dt * SPEEDS[speedKey] / SPEEDS["1"];
+    if (speedKey !== "pause") waveT += dt; // paused means everything holds still
 
     if (renderer.ready()) {
       const R = qmat(rot);
@@ -163,13 +180,13 @@ export function mountWorld(root) {
       const lens = 0.526 / ((wide ? 0.62 : Math.min(0.5, 0.72 * aspect)) * zoom);
       const centre = 1 - Math.min(1, (zoom - 1) / 1.2);
       renderer.draw({
-        vox: T.vox, steps: T.steps, time: (now - t0) / 1000, cloudT, zoom: lens, clouds: q.get("clouds") !== "0",
+        vox: T.vox, steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: q.get("clouds") !== "0",
         invRot: R.flat(), sun, offset: wide ? [0.34 * centre, 0] : [0, -0.12 * centre],
       });
     }
 
     if (clock && stats) clock.textContent = formatYears(stats.years);
-    if (dbg && stats) dbg.textContent = `${ema.toFixed(1)} ms  tier ${tier}  ${canvas.width}×${canvas.height}\nstep ${stats.step}  land ${(stats.landFrac * 100).toFixed(0)}%  ice ${(stats.iceFrac * 100).toFixed(1)}%  sea ${(stats.sea * 1000).toFixed(0)} m`;
+    if (dbg && stats) dbg.textContent = `${ema.toFixed(1)} ms  tier ${tier}  ${canvas.width}×${canvas.height}\nstep ${stats.step}  land ${(stats.landFrac * 100).toFixed(0)}%  ice ${(stats.iceFrac * 100).toFixed(1)}%+${(stats.seaIceFrac * 100).toFixed(1)}% sea  sea ${(stats.sea * 1000).toFixed(0)} m`;
     raf = requestAnimationFrame(frame);
   }
   raf = requestAnimationFrame(frame);

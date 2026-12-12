@@ -62,7 +62,13 @@ float surfaceR(vec3 d, out vec4 A) {
   // Fractal coastline: the sim's coast is a few hundred km wide per cell,
   // so roughen where land meets water below that scale.
   float h = A.r + (noise(d * 0.55) - 0.5) * 0.9 + (noise(d * 1.6) - 0.5) * 0.45;
-  if (h <= 0.0) return 1.0 + h * 0.002 - 0.01;
+  if (h <= 0.0) {
+    // Floating ice: shelves and pack ice stand as blocks above the sea,
+    // thickest at the core, ragged at the edge.
+    float pack = A.a - 0.08 + (noise(d * 2.0 + 5.0) - 0.5) * 0.25;
+    if (pack > 0.0) return 1.0 + 0.0015 + pack * 0.009;
+    return 1.0 + h * 0.002 - 0.01;
+  }
   float relief = smoothstep(0.0, 0.5, h);
   float hills = (noise(d * 0.8 + 7.0) - 0.35) * 0.018 + (noise(d * 2.4) - 0.5) * 0.006;
   // Ridged mountain belts: strongest where the sim has raised the crust,
@@ -240,7 +246,7 @@ void main() {
     // Ice sheets, and snow on cold peaks.
     // Ice: thin at the edges, dense and bright toward the centre of a sheet.
     float iceAmt = smoothstep(0.02, 0.2, hitA.a);
-    float iceCore = smoothstep(0.1, 2.0, hitA.a);
+    float iceCore = smoothstep(0.1, 1.1, hitA.a);
     float snow = max(iceAmt, smoothstep(0.24, 0.12, hitA.g) * smoothstep(0.6, 1.4, hitA.r) * 0.7);
     base = mix(base, vec3(0.5, 0.56, 0.62) + 0.4 * iceCore, snow);
     float jitter = hash3(floor(hitC / uVox)) * 0.12 - 0.06;
@@ -263,7 +269,7 @@ void main() {
     float depth = -A.r;
     float shallow = smoothstep(0.5, 0.0, depth);
     vec3 water = mix(vec3(0.05, 0.12, 0.3), vec3(0.15, 0.42, 0.5), shallow);
-    float seaIce = smoothstep(0.15, 0.0, A.g) * 0.85;
+    float seaIce = smoothstep(0.0, 0.1, A.a) * 0.7;
     // Waves: each water block gets its own tilt and brightness, drifting with
     // time, so the sea reads as moving voxels rather than glass.
     vec3 wq = q * 6.0 + vec3(uTime * 0.05, 0.0, uTime * 0.035);

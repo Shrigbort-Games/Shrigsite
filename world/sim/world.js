@@ -199,9 +199,23 @@ function surface(s) {
   // Ice sheets grow in the cold, melt in the warm, and creep outward.
   const I = s.tmpB;
   I.set(ice);
-  let vol = 0, iceCells = 0;
+  let vol = 0, iceCells = 0, seaIceCells = 0;
   for (let i = 0; i < C; i++) {
-    if (elev[i] <= sea) { ice[i] = 0; continue; }
+    if (elev[i] <= sea) {
+      // Sea ice and ice shelves: freeze over cold ocean, fed by glaciers
+      // flowing off the land; they float, so they don't move sea level.
+      const t = temp[i];
+      let v = I[i];
+      if (t < 0.2) v += 0.025 * ((0.2 - t) / 0.2);
+      else v -= 0.06 * ((t - 0.2) / 0.2) + 0.004;
+      let flow = 0;
+      for (let a = 0; a < 4; a++) flow += I[nbr[i * 4 + a]] - I[i];
+      v += flow * 0.05;
+      v = v < 0 ? 0 : v > 1.2 ? 1.2 : v;
+      ice[i] = v;
+      if (v > 0.05) seaIceCells++;
+      continue;
+    }
     const t = temp[i];
     let v = I[i];
     if (t < 0.3) v += 0.035 * ((0.3 - t) / 0.3) * (0.25 + mEff[i]);
@@ -215,6 +229,7 @@ function surface(s) {
     if (v > 0.05) iceCells++;
   }
   s.iceFrac = iceCells / C;
+  s.seaIceFrac = seaIceCells / C;
   // Water locked in ice comes out of the sea.
   const target = 0.05 - (vol / C) * 1.6;
   s.sea += (target - s.sea) * 0.08;

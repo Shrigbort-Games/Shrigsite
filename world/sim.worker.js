@@ -19,7 +19,7 @@ function post() {
   pack(s, a, b);
   postMessage({
     type: "frame", a, b, N: s.g.N, step: s.step, years: s.step * YEARS_PER_STEP,
-    sea: s.sea, iceFrac: s.iceFrac, landFrac: s.landFrac, rate,
+    sea: s.sea, iceFrac: s.iceFrac, seaIceFrac: s.seaIceFrac, landFrac: s.landFrac, rate,
   }, [a.buffer, b.buffer]);
   lastPost = performance.now();
   dirty = false;
