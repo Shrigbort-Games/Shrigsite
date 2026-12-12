@@ -35,7 +35,7 @@
       --roll: #8fd3ff;
     }
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html { scroll-behavior: smooth; overflow-x: clip; }
     @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
     body {
       margin: 0;
@@ -78,7 +78,7 @@
     .hero h1 .banner { display: inline-block; max-width: 98vw; height: auto; image-rendering: pixelated; }
     .hero-box {
       position: absolute; z-index: 1; left: 50%; top: 58vh; transform: translate(-50%, -50%);
-      width: min(300px, calc(100% - 32px));
+      width: min(320px, calc(100% - 32px));
       display: flex; flex-direction: column; gap: 12px; padding: 24px;
       background: #000; border: 2px solid var(--accent);
     }
@@ -107,14 +107,15 @@
 
     figure { margin: 0; border: 2px solid var(--line); background: var(--panel); }
     figcaption { padding: 12px 14px; color: var(--muted); font-size: 14px; border-top: 2px solid var(--line); }
-    .world-view { margin-top: 32px; }
-    .world-stage { position: relative; aspect-ratio: 16 / 9; background: #000; overflow: hidden; }
+    /* The world viewer runs edge to edge across the screen. */
+    .world-view { margin-top: 32px; margin-inline: calc(50% - 50vw); border-inline: 0; }
+    .world-stage { position: relative; aspect-ratio: 16 / 11.7; background: #000; overflow: hidden; }
     .world-stage video, .world-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border: 0; }
     .world-stage video { object-fit: cover; image-rendering: pixelated; }
     .world-stage iframe { visibility: hidden; }
     .world-stage.live iframe { visibility: visible; }
     .world-stage.live video { display: none; }
-    .world-bar { display: none; align-items: center; gap: 12px; padding: 10px 14px; border-top: 2px solid var(--line); }
+    .world-bar { display: none; align-items: center; gap: 12px; padding: 10px max(16px, calc(50vw - 560px)); border-top: 2px solid var(--line); }
     .world-view.live .world-bar { display: flex; }
     .world-hint { margin: 0 auto 0 0; color: var(--muted); font-size: 13px; }
     .world-tint { display: flex; }
@@ -125,7 +126,7 @@
     .world-tint button + button { border-left: 0; }
     .world-tint button[aria-pressed="true"], .world-c:hover, .world-c:focus-visible { background: var(--accent); color: #000; outline: none; }
     @media (max-width: 640px) {
-      .world-stage { aspect-ratio: 4 / 3; } .world-hint { display: none; }
+      .world-stage { aspect-ratio: 4 / 3.9; } .world-hint { display: none; }
     }
 
     footer { border-top: 2px solid var(--line); padding: 40px 0 56px; color: var(--muted); font-size: 14px; }
@@ -137,6 +138,21 @@
     nav .studio { font-size: 11px; } nav ul a { font-size: 10px; } .kicker { font-size: 10px; }
     .btn { font-size: 12px; line-height: 1.4; } .world-tint button, .world-c { font-size: 10px; } .hint { font-size: 10px; } footer strong { font-size: 12px; }
     h3 { font-weight: 700; }
+
+    /* The email, with a copy key to its left (copy.js). */
+    .email-chip { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+    .email-chip[hidden] { display: none; }
+    .email-chip .addr { user-select: all; color: var(--accent); overflow-wrap: anywhere; }
+    .email-chip .copy {
+      flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; cursor: pointer;
+      background: #000; color: var(--accent); border: 2px solid var(--accent);
+    }
+    .email-chip .copy svg { width: 16px; height: 16px; fill: currentColor; shape-rendering: crispEdges; }
+    .email-chip .copy:hover, .email-chip .copy:focus-visible { background: var(--accent); color: #000; outline: none; }
+    .email-chip .copy.copied { background: var(--accent); color: #000; }
+    .hero-box [hidden] { display: none; }
+    @media (max-width: 400px) { .hero-box .email-chip { font-size: 12px; } }
+    .hero-box .email-chip { justify-content: center; min-height: 44px; font-size: 14px; white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -155,7 +171,8 @@
     <div class="hero-box">
       <p class="tagline">Say anything. Roll for it.</p>
       <a class="btn primary" href="#world">See the world</a>
-      <a class="btn" href="mailto:shrigbortstudios@proton.me">Contact us</a>
+      <button class="btn" type="button" data-reveal="hero-email">Contact us</button>
+      <span class="email-chip" id="hero-email" hidden><button type="button" class="copy" data-copy="shrigbortstudios@proton.me" aria-label="Copy email address" title="Copy email address"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h9v2H1zM1 3h2v7H1zM8 3h2v2H8zM3 8h2v2H3zM6 6h9v9H6zM8 8h5v5H8z"/></svg></button><span class="addr">shrigbortstudios@proton.me</span></span>
     </div>
     <p class="hint">Click the water</p>
   </header>
@@ -208,11 +225,12 @@
 
   <footer id="contact">
     <div class="wrap">
-      <span class="contact">Contact us: <a href="mailto:shrigbortstudios@proton.me">shrigbortstudios@proton.me</a></span>
-      <span>&copy; <span id="year">2026</span> Shrigbort Studios</span>
+      <span class="contact">Contact us: <span class="email-chip"><button type="button" class="copy" data-copy="shrigbortstudios@proton.me" aria-label="Copy email address" title="Copy email address"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h9v2H1zM1 3h2v7H1zM8 3h2v2H8zM3 8h2v2H3zM6 6h9v9H6zM8 8h5v5H8z"/></svg></button><span class="addr">shrigbortstudios@proton.me</span></span></span>
+      <span>&copy; <span id="year">2026</span> Shrigbort Studios LLC</span>
     </div>
   </footer>
 
+  <script type="module" src="/copy.js"></script>
   <script type="module">
     import { startOcean } from "/game/static/js/title-ocean.js";
     import { drawBanner } from "/game/static/js/title-banner.js";

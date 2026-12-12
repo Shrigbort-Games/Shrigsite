@@ -68,11 +68,39 @@ vec3 heatRamp(float t) {
   vec3 c0 = vec3(0.06, 0.02, 0.14), c1 = vec3(0.6, 0.06, 0.38), c2 = vec3(1.0, 0.42, 0.06), c3 = vec3(1.0, 0.95, 0.55);
   return t < 0.33 ? mix(c0, c1, t / 0.33) : t < 0.66 ? mix(c1, c2, (t - 0.33) / 0.33) : mix(c2, c3, (t - 0.66) / 0.34);
 }
+// The boundaries themselves are drawn as lava chasms (rift()), so the plate
+// colour keeps only a faint warmth over the hot belts.
 vec3 plateColour(vec4 D) {
-  return mix(D.rgb, heatRamp(D.a), smoothstep(0.08, 0.4, D.a));
+  return mix(D.rgb, heatRamp(D.a) * 0.7, 0.3 * smoothstep(0.3, 0.9, D.a));
 }
 
 float noise(vec3 p) { return texture(uNoise, p).r; }
+
+// Where the plate boundaries run: 1 on a boundary, falling to 0 about one
+// sim cell away. The plate tint changes across a boundary, so the tint's
+// difference over half a cell, against its difference over a cell and a
+// half, gives a sharp tent centred on the line. A little noise warp keeps it
+// off the grid. heat: how hard the plates there are grinding (D.a).
+float rift(vec3 d, out float heat) {
+  heat = simD(atlasUV(d)).a;
+  if (heat < 0.18) return 0.0; // far from any boundary
+  float cellA = 1.5708 / uN;
+  vec3 t1 = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+  vec3 t2 = cross(d, t1);
+  vec3 w = vec3(noise(d * 2.3), noise(d * 2.3 + 7.1), noise(d * 2.3 + 13.7)) - 0.5;
+  w += (vec3(noise(d * 9.0 + 3.3), noise(d * 9.0 + 5.9), noise(d * 9.0 + 1.7)) - 0.5) * 0.35;
+  vec3 q = normalize(d + w * cellA * 1.4);
+  float e1 = cellA * 0.5, e2 = cellA * 1.5;
+  vec3 a1 = simD(atlasUV(normalize(q + t1 * e2))).rgb - simD(atlasUV(normalize(q - t1 * e2))).rgb;
+  vec3 b1 = simD(atlasUV(normalize(q + t2 * e2))).rgb - simD(atlasUV(normalize(q - t2 * e2))).rgb;
+  float g2 = length(vec2(length(a1), length(b1)));
+  if (g2 < 0.03) return 0.0; // one plate all round
+  vec3 a0 = simD(atlasUV(normalize(q + t1 * e1))).rgb - simD(atlasUV(normalize(q - t1 * e1))).rgb;
+  vec3 b0 = simD(atlasUV(normalize(q + t2 * e1))).rgb - simD(atlasUV(normalize(q - t2 * e1))).rgb;
+  float g1 = length(vec2(length(a0), length(b0)));
+  return clamp(g1 / g2, 0.0, 1.0);
+}
+const float RIFT_CORE = 0.8;   // inside this the ground opens down to the lava
 
 // Terrain radius in direction d (unit). Below sea level returns < 1.
 vec3 hash33(vec3 p) {
@@ -95,7 +123,7 @@ float cells(vec3 p) {
 }
 
 // Terrain radius in direction d (unit). Below sea level returns < 1.
-float surfaceR(vec3 d, out vec4 A) {
+float terrainR(vec3 d, out vec4 A) {
   vec2 uv = atlasUV(d);
   A = simA(uv);
   // Terrain detail is laid out on the crust, not the globe: o is where this
@@ -165,6 +193,20 @@ float surfaceR(vec3 d, out vec4 A) {
   const float KNEE = 1.075;
   if (r > KNEE) r = KNEE + (TERRAIN_TOP - KNEE) * tanh((r - KNEE) / (TERRAIN_TOP - KNEE));
   return r;
+}
+
+// The plate view cuts every boundary into a chasm: a narrow slot down to a
+// lava floor at sea level, between raised lips of dark crust (on land and
+// sea alike, so ocean rifts stand as ridges).
+float surfaceR(vec3 d, out vec4 A) {
+  float r = terrainR(d, A);
+  if (uPlates < 0.5) return r;
+  float heat, p = rift(d, heat);
+  if (p <= 0.0) return r;
+  if (p > RIFT_CORE) return min(r, 0.995);
+  float lip = smoothstep(0.15, 0.65, p) * (0.0025 + 0.0065 * heat);
+  if (r > 1.0) return r + lip;
+  return lip > 0.0012 ? 1.0 + LAND_BASE + lip : r;
 }
 
 vec2 sphere(vec3 ro, vec3 rd, float r) {
@@ -353,6 +395,7 @@ void main() {
   }
 
   vec3 surfP;
+  vec3 emis = vec3(0.0); // lava light, added after the haze
   if (hit) {
     vec3 up = normalize(hitC);
     vec2 uv = atlasUV(up);
@@ -364,7 +407,15 @@ void main() {
     float iceCore = smoothstep(0.1, 1.1, hitA.a);
     float snow = max(iceAmt, smoothstep(0.24, 0.12, hitA.g) * smoothstep(0.6, 1.4, hitA.r) * 0.7);
     base = mix(base, vec3(0.5, 0.56, 0.62) + 0.4 * iceCore, snow);
-    if (uPlates > 0.5) { base = plateColour(simD(uv)) * 1.15; snow = 0.0; }
+    float riftP = 0.0, riftHeat = 0.0;
+    if (uPlates > 0.5) {
+      base = plateColour(simD(uv)) * 1.15; snow = 0.0;
+      // The chasm's lips: dark basalt, lit from below by the lava.
+      riftP = rift(up, riftHeat);
+      base = mix(base, vec3(0.07, 0.05, 0.06), smoothstep(0.2, 0.6, riftP));
+      emis = heatRamp(0.55 + 0.3 * riftHeat) * smoothstep(0.45, RIFT_CORE, riftP) * (0.5 + riftHeat)
+           * (0.6 + 0.4 * (1.0 - abs(dot(hitN, up))));
+    }
     // The slope around this cube, measured once at its column's centre so
     // the whole cube shades evenly (measured at the hit point, the shading
     // slid around inside each cube and smeared across edges like oil).
@@ -428,7 +479,21 @@ void main() {
     float shallow = smoothstep(0.5, 0.0, depth);
     vec3 water = mix(vec3(0.05, 0.12, 0.3), vec3(0.15, 0.42, 0.5), shallow);
     float seaIce = smoothstep(0.0, 0.1, A.a) * 0.7;
-    if (uPlates > 0.5) { water = plateColour(simD(quv)) * 0.9; seaIce = 0.0; }
+    float lava = 0.0;
+    vec3 lavaC = vec3(0.0);
+    if (uPlates > 0.5) {
+      water = plateColour(simD(quv)) * 0.9; seaIce = 0.0;
+      // Lava on the chasm floor: a bright core with darker crust drifting
+      // along it and cracking open.
+      float lh, lp = rift(up, lh);
+      lava = smoothstep(RIFT_CORE - 0.12, RIFT_CORE + 0.02, lp);
+      if (lava > 0.0) {
+        vec3 fq = up * 70.0 + vec3(uTime * 0.11, uTime * -0.07, uTime * 0.09);
+        float crust = smoothstep(0.42, 0.68, noise(fq)) * smoothstep(0.55, 0.9, cells(up * 260.0 + fq * 0.5));
+        float t = 0.62 + 0.38 * smoothstep(RIFT_CORE, 1.0, lp) + 0.15 * (noise(fq * 2.1) - 0.5);
+        lavaC = heatRamp(clamp(t, 0.0, 1.0)) * mix(1.0, 0.25, crust) * (1.4 + 1.4 * lh);
+      }
+    }
     // Waves: each water block gets its own tilt and brightness, drifting with
     // time, so the sea reads as moving voxels rather than glass.
     // Each block tilts on its own, easing between random facets over time,
@@ -456,6 +521,8 @@ void main() {
     float fres = pow(1.0 - max(dot(up, -rd), 0.0), 4.0);
     vec3 ice = vec3(0.85, 0.9, 0.95);
     col = mix(water, ice, seaIce) * (diff * 0.9 + 0.1) + spec + fres * vec3(0.25, 0.45, 0.8) * 0.5 * (0.2 + diff);
+    col *= 1.0 - lava;
+    emis = lavaC * lava;
     surfP = sp;
   }
 
@@ -471,6 +538,7 @@ void main() {
     vec3 skyC = vec3(0.3, 0.5, 0.95) * (0.12 + 0.88 * sunUp);
     float hz = 0.14 + 0.6 * pow(1.0 - mu, 2.2);
     col = col * (1.0 - hz * 0.55) + skyC * hz * 0.5;
+    col += emis;
   }
 
   // Volumetric cloud blocks, in front of whatever the ray hit.

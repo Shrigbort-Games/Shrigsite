@@ -108,6 +108,18 @@
 
     footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--muted); font-size: 16px; }
     footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+
+    /* The email, with a copy key to its left (copy.js). */
+    .email-chip { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+    .email-chip[hidden] { display: none; }
+    .email-chip .addr { user-select: all; color: var(--text); overflow-wrap: anywhere; }
+    .email-chip .copy {
+      flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; cursor: pointer;
+      background: #000; color: var(--text); border: 2px solid var(--text);
+    }
+    .email-chip .copy svg { width: 16px; height: 16px; fill: currentColor; shape-rendering: crispEdges; }
+    .email-chip .copy:hover, .email-chip .copy:focus-visible { background: var(--text); color: #000; outline: none; }
+    .email-chip .copy.copied { background: var(--text); color: #000; }
   </style>
 </head>
 <body>
@@ -122,6 +134,7 @@
       <span class="clock" data-world-clock aria-live="off">—</span>
       <span class="bar-right">
       <button type="button" class="key icon" data-world-clouds aria-pressed="true" aria-label="Clouds" title="Show or hide the clouds"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h4v1h1v1h1v2h1v1h1v1h1v3h-1v1H2v-1H1V9h1V8h2V5h1V4h1z"/></svg></button>
+      <button type="button" class="key icon" data-world-colour aria-pressed="false" aria-label="Full colour" title="Full colour: turn off the green tint"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5 2h6v1h2v1h1v1h1v5h-1v1h-3v1h-1v2h-1v1H5v-1H3v-1H2v-1H1V5h1V4h1V3h2zM4 6h2v2H4zM7 4h2v2H7zM11 6h2v2h-2zM5 10h2v2H5z"/></svg></button>
       <button type="button" class="key icon" data-world-plates aria-pressed="false" aria-label="Plates" title="Plate tectonics heat map"><svg viewBox="0 0 16 16" aria-hidden="true"><defs><mask id="plate-cut"><rect width="16" height="16" fill="#fff"/><path d="M0 10.5 C5 7 10 11.5 16 6" stroke="#000" stroke-width="2.6" fill="none"/></mask></defs><circle cx="8" cy="8" r="7" mask="url(#plate-cut)"/></svg></button>
       <button type="button" class="key icon recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5 3h6v2h3v8H2V5h3zM8 6.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z"/></svg></button>
       <span class="speeds" role="group" aria-label="Timescale">
@@ -153,10 +166,11 @@
 
   <footer id="contact">
     <div class="wrap">
-      <span>Contact: <a href="mailto:shrigbortstudios@proton.me">shrigbortstudios@proton.me</a></span>
+      <span>Contact: <span class="email-chip"><button type="button" class="copy" data-copy="shrigbortstudios@proton.me" aria-label="Copy email address" title="Copy email address"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h9v2H1zM1 3h2v7H1zM8 3h2v2H8zM3 8h2v2H3zM6 6h9v9H6zM8 8h5v5H8z"/></svg></button><span class="addr">shrigbortstudios@proton.me</span></span></span>
       <span>&copy; <span id="year">2026</span> Shrigbort Studios</span>
     </div>
   </footer>
+  <script type="module" src="/copy.js"></script>
   <script>document.getElementById("year").textContent = new Date().getFullYear();</script>
   <script type="module">
     import { mountWorld } from "/world/main.js";

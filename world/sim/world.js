@@ -46,21 +46,48 @@ export function createWorld(seed = 1, N = 80) {
     nextReorg: 250, plates: [],
   };
 
-  // Continents first: the top ~34% of a smooth field.
+  // Continents first: 5-8 separate landmasses of mixed size. Each grows
+  // from its own centre inside its share of the globe (a weighted Voronoi
+  // region, warped so coasts wander), with an ocean channel along every
+  // region border so they start apart. Together ~36-40% of the surface.
   const P = 9 + Math.floor(rng() * 3);
   for (let k = 0; k < P; k++) s.plates.push(newPlate(rng, s.cellAngle));
-  const conti = waves(rng, 28, 1.5, 6);
+  const K = 5 + Math.floor(rng() * 4);
+  const centres = [], weights = [];
+  for (let tries = 0; centres.length < K && tries < 2000; tries++) {
+    const c = randomAxis(rng);
+    if (centres.every((q) => q[0] * c[0] + q[1] * c[1] + q[2] * c[2] < Math.cos(0.75))) {
+      centres.push(c); weights.push(0.6 + rng() * 0.9);
+    }
+  }
+  const warp = [waves(rng, 12, 1.5, 4), waves(rng, 12, 1.5, 4), waves(rng, 12, 1.5, 4)];
+  const shape = waves(rng, 24, 2.5, 8);
   const detail = waves(rng, 40, 6, 18);
+  const warpAmt = 0.3 + rng() * 0.25;
   const cv = new Float32Array(C);
-  for (let i = 0; i < C; i++) cv[i] = conti(g.pos[i * 3], g.pos[i * 3 + 1], g.pos[i * 3 + 2]);
+  for (let i = 0; i < C; i++) {
+    let x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2];
+    const wx = x + warp[0](x, y, z) * warpAmt, wy = y + warp[1](x, y, z) * warpAmt, wz = z + warp[2](x, y, z) * warpAmt;
+    const wl = Math.hypot(wx, wy, wz);
+    let b1 = Infinity, b2 = Infinity;
+    for (let k = 0; k < centres.length; k++) {
+      const c = centres[k];
+      const a = Math.acos(Math.max(-1, Math.min(1, (wx * c[0] + wy * c[1] + wz * c[2]) / wl))) / weights[k];
+      if (a < b1) { b2 = b1; b1 = a; } else if (a < b2) b2 = a;
+    }
+    // High near a centre, ragged at the edge; forced down near a border.
+    const v = -b1 + shape(x, y, z) * 0.35;
+    cv[i] = b2 - b1 < 0.12 ? v - 2 : v;
+  }
+  const landShare = 0.36 + rng() * 0.04;
   const sorted = Float32Array.from(cv).sort();
-  const thr = sorted[Math.floor(C * 0.66)];
+  const thr = sorted[Math.floor(C * (1 - landShare))];
   for (let i = 0; i < C; i++) {
     const x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2];
     const d = detail(x, y, z);
     if (cv[i] > thr) {
       s.cont[i] = 1;
-      s.elev[i] = 0.25 + (cv[i] - thr) * 3 + d * 0.5;
+      s.elev[i] = 0.25 + (cv[i] - thr) * 2.2 + d * 0.5;
     } else {
       s.cont[i] = 0;
       s.age[i] = 160;
@@ -68,6 +95,7 @@ export function createWorld(seed = 1, N = 80) {
     }
     s.moist[i] = 0.5;
   }
+  floodSpecks(s, 0.002);
   // Then plates grow out from seeds; crossing continent is costly, so plate
   // borders settle in the oceans and continents ride whole on one plate.
   // Climate wobble: bends biome borders off the lines of latitude.
@@ -103,6 +131,22 @@ export function createWorld(seed = 1, N = 80) {
 
   for (let n = 0; n < 40; n++) climate(s);
   return s;
+}
+
+// Sink any starting islet smaller than frac of the globe: land comes in
+// proper landmasses, not specks.
+function floodSpecks(s, frac) {
+  const { C, nbr } = s.g, cont = s.cont, seen = new Uint8Array(C), st = [], members = [];
+  for (let i0 = 0; i0 < C; i0++) {
+    if (seen[i0] || cont[i0] <= 0.5) continue;
+    st.push(i0); seen[i0] = 1; members.length = 0;
+    while (st.length) {
+      const i = st.pop(); members.push(i);
+      for (let a = 0; a < 4; a++) { const j = nbr[i * 4 + a]; if (!seen[j] && cont[j] > 0.5) { seen[j] = 1; st.push(j); } }
+    }
+    if (members.length >= C * frac) continue;
+    for (const i of members) { cont[i] = 0; s.age[i] = 160; s.elev[i] = -4.2; }
+  }
 }
 
 function landFraction(s) {
@@ -195,7 +239,7 @@ function surface(s) {
       for (let a = 0; a < 4; a++) if (E[nbr[i * 4 + a]] <= sea) { wet = true; break; }
       if (wet) {
         const cf = s.coastField(s.ox[i], s.oy[i], s.oz[i]);
-        e += (sea + 0.3 + 2.2 * cf - e) * 0.04;
+        e += (sea + 0.6 + 2.0 * cf - e) * 0.04;
       }
       e += (0.7 - e) * (e > 1.8 ? 0.0025 : 0.004);
       if (e > 9) e = 9;
@@ -211,8 +255,19 @@ function surface(s) {
 
   // Keep the planet from drowning or drying out: continents rise or settle.
   s.landFrac = landFraction(s);
-  const push = s.landFrac < 0.27 ? 0.012 : s.landFrac > 0.42 ? -0.012 : 0;
+  const push = s.landFrac < 0.35 ? 0.02 : s.landFrac > 0.46 ? -0.012 : 0;
   if (push) for (let i = 0; i < C; i++) if (cont[i] > 0.5) elev[i] += push;
+  // Collisions destroy crust (only one of two overlapping slabs survives),
+  // so when land runs short the margins grow: sea floor along a continent's
+  // edge is now and then added onto it, as real continents grow at their
+  // margins. This keeps land near its share instead of wasting away.
+  if (s.landFrac < 0.37) {
+    const nbr = s.g.nbr, rate = (0.37 - s.landFrac) * 0.5;
+    for (let i = 0; i < C; i++) {
+      if (cont[i] > 0.5 || s.rng() > rate) continue;
+      for (let a = 0; a < 4; a++) if (cont[nbr[i * 4 + a]] > 0.5) { cont[i] = 1; elev[i] = Math.max(elev[i], s.sea + 0.15); break; }
+    }
+  }
 
   // Ice sheets grow in the cold, melt in the warm, and creep outward.
   const I = s.tmpB;
@@ -283,10 +338,12 @@ export function step(s) {
   s.step++;
   // Rebase often (keeps motion exact) but weld collided continents only
   // every ~200 steps, so ranges keep rising while they converge.
-  if (s.step % REBASE === 0) { if (s.step % (REBASE * 8) === 0) suture(s); rebase(s); }
+  // A fresh rift is left alone for a while, or the halves (still touching)
+  // would be welded straight back together.
+  if (s.step % REBASE === 0) { if (s.step % (REBASE * 8) === 0 && s.step - (s.riftAt ?? -1e9) > 150) suture(s); rebase(s); }
   if (s.step >= s.nextReorg) {
     reorganise(s);
-    s.nextReorg = s.step + 300 + Math.floor(s.rng() * 500);
+    s.nextReorg = s.step + 150 + Math.floor(s.rng() * 250);
   }
 }
 

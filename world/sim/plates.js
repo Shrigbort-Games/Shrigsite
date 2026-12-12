@@ -244,15 +244,26 @@ export function reorganise(s) {
     }
   }
 
-  // Rift the largest plate along a random great circle through its centre.
+  // Rift: a supercontinent (any landmass over 15% of the globe) is torn
+  // through its middle; failing that, the largest plate splits through its
+  // centre. Either way the cut is a wandering great circle.
   let big = 0;
   for (let k = 1; k < plates.length; k++) if (counts[k] > counts[big]) big = k;
-  if (counts[big] > g.C * 0.12) {
-    let id = counts.findIndex((c, k) => c === 0 && k < plates.length);
+  const mass = largestLandmass(s);
+  let c = null;
+  if (mass.length > g.C * 0.15) {
+    const votes = new Int32Array(plates.length);
+    c = [0, 0, 0];
+    for (const i of mass) { votes[plate[i]]++; c[0] += g.pos[i * 3]; c[1] += g.pos[i * 3 + 1]; c[2] += g.pos[i * 3 + 2]; }
+    big = votes.indexOf(Math.max(...votes));
+  } else if (counts[big] > g.C * 0.12) {
+    c = [0, 0, 0];
+    for (let i = 0; i < g.C; i++) if (plate[i] === big) { c[0] += g.pos[i * 3]; c[1] += g.pos[i * 3 + 1]; c[2] += g.pos[i * 3 + 2]; }
+  }
+  if (c) {
+    let id = counts.findIndex((n, k) => n === 0 && k < plates.length && k !== big);
     if (id < 0 && plates.length < 16) { id = plates.length; plates.push(null); }
     if (id >= 0) {
-      const c = [0, 0, 0];
-      for (let i = 0; i < g.C; i++) if (plate[i] === big) { c[0] += g.pos[i * 3]; c[1] += g.pos[i * 3 + 1]; c[2] += g.pos[i * 3 + 2]; }
       const cl = Math.hypot(...c) || 1;
       c[0] /= cl; c[1] /= cl; c[2] /= cl;
       // Cut plane normal: random, made perpendicular to the centre.
@@ -274,12 +285,30 @@ export function reorganise(s) {
       const sp = (0.2 + rng() * 0.2) * s.cellAngle;
       plates[id] = { axis: ax.map((x) => -x), speed: sp, theta: 0 };
       plates[big] = { axis: ax, speed: sp * (0.5 + rng() * 0.5), theta: 0 };
+      s.riftAt = s.step;
     }
   }
 
   // A couple of plates change heading, so drift directions shift over the ages.
   aimPoles(s, [Math.floor(rng() * plates.length), Math.floor(rng() * plates.length)]);
   rebase(s);
+}
+
+// The cells of the biggest connected stretch of continental crust.
+function largestLandmass(s) {
+  const { C, nbr } = s.g, cont = s.cont, seen = new Uint8Array(C), st = [];
+  let best = [];
+  for (let i0 = 0; i0 < C; i0++) {
+    if (seen[i0] || cont[i0] <= 0.5) continue;
+    const m = [];
+    st.push(i0); seen[i0] = 1;
+    while (st.length) {
+      const i = st.pop(); m.push(i);
+      for (let a = 0; a < 4; a++) { const j = nbr[i * 4 + a]; if (!seen[j] && cont[j] > 0.5) { seen[j] = 1; st.push(j); } }
+    }
+    if (m.length > best.length) best = m;
+  }
+  return best;
 }
 
 function relabel(s, from, to, counts) {

@@ -99,6 +99,13 @@ export function mountWorld(root) {
   // How far the planet is washed toward the aquamarine phosphor
   // (0 = true colour, 1 = pure phosphor).
   const mono = 0.72;
+  // The palette key drops the wash for true colour.
+  let fullColour = false;
+  const colourBtn = root.querySelector("[data-world-colour]");
+  colourBtn?.addEventListener("click", () => {
+    fullColour = !fullColour;
+    colourBtn.setAttribute("aria-pressed", String(fullColour));
+  });
 
   // Rotation: one-finger / mouse drag with inertia; pinch (two fingers, or
   // a trackpad pinch) zooms. Slow spin when left alone.
@@ -216,7 +223,7 @@ export function mountWorld(root) {
       const lens = 0.526 / ((wide ? 0.62 : Math.min(0.5, 0.72 * aspect)) * zoom);
       const centre = 1 - Math.min(1, (zoom - 1) / 1.2);
       renderer.draw({
-        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: clouds && !plates, plates, mono: plates ? 0 : mono,
+        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: clouds && !plates, plates, mono: plates || fullColour ? 0 : mono,
         invRot: R.flat(), sun, offset: wide ? [0.34 * centre, 0] : [0, -0.12 * centre],
       });
     }
