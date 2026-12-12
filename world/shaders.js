@@ -70,7 +70,7 @@ float surfaceR(vec3 d, out vec4 A) {
   float ridge = 1.0 - abs(2.0 * noise(d * 0.9 + 3.0) - 1.0);
   ridge = ridge * ridge * ridge * (0.7 + 0.3 * noise(d * 2.8 + 1.0));
   float belt = smoothstep(0.35, 1.6, h) + 0.45 * smoothstep(0.55, 0.72, noise(d * 0.3 + 11.0));
-  float peaks = ridge * min(belt, 1.3) * 0.042;
+  float peaks = ridge * min(belt, 1.3) * 0.06;
   return 1.0 + LAND_BASE + h * KM * 1.4 + max(hills, -0.002) * relief + peaks * relief + A.a * ICE_KM;
 }
 
@@ -243,7 +243,9 @@ void main() {
     // Faces facing up the local vertical are brighter; blended smoothly so
     // no line appears where the cube grid's 'up' axis changes.
     float side = mix(0.8, 1.0, smoothstep(0.35, 0.95, abs(dot(hitN, up))));
-    col = base * sunLight(hitN, up) * ao * side * 1.45;
+    // High ground catches more light, so ranges stand out.
+    float alt = smoothstep(1.0, 1.06, length(hitC));
+    col = base * sunLight(hitN, up) * ao * side * (1.25 + 0.5 * alt);
     surfP = hitC;
   } else if (tSea.x > 0.0) {
     vec3 sp = ro + rd * tSea.x;

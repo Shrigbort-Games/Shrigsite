@@ -41,7 +41,7 @@ export function createWorld(seed = 1, N = 80) {
     plate: new Uint8Array(C), elev: F(), cont: F(), age: F(),
     temp: F(), moist: F(), ice: F(), veg: F(),
     tmpPlate: new Uint8Array(C), tmpA: F(), tmpB: F(), tmpC: F(), tmpD: F(), tmpE: F(),
-    upwind: new Int32Array(C), mEff: F(),
+    upwind: new Int32Array(C), mEff: F(), wobble: F(),
     sea: 0, landFrac: 0, iceFrac: 0, globalT: 0,
     nextReorg: 250, plates: [],
   };
@@ -70,6 +70,9 @@ export function createWorld(seed = 1, N = 80) {
   }
   // Then plates grow out from seeds; crossing continent is costly, so plate
   // borders settle in the oceans and continents ride whole on one plate.
+  // Climate wobble: bends biome borders off the lines of latitude.
+  const wob = waves(rng, 20, 2, 7);
+  for (let i = 0; i < C; i++) s.wobble[i] = wob(g.pos[i * 3], g.pos[i * 3 + 1], g.pos[i * 3 + 2]) * 0.09;
   growPlates(s, P, rng);
   suture(s);
   aimPoles(s);
@@ -115,7 +118,7 @@ function climate(s) {
   for (let i = 0; i < C; i++) {
     const h = elev[i] - sea;
     const L = lat[i];
-    let t = Math.pow(Math.cos(L), 1.5) * 1.05 - 0.04 - Math.max(0, h) * 0.085 + s.globalT;
+    let t = Math.pow(Math.cos(L), 1.5) * 1.05 - 0.04 + s.wobble[i] - Math.max(0, h) * 0.085 + s.globalT;
     if (h <= 0) t = t * 0.85 + 0.07; // oceans moderate
     if (ice[i] > 0.4) t -= 0.04;     // ice reflects sunlight
     temp[i] = t < 0 ? 0 : t > 1 ? 1 : t;
@@ -262,8 +265,13 @@ export function pack(s, outA, outB) {
   const h = s.tmpA, r = s.tmpB, gg = s.tmpC, b = s.tmpD;
   for (let i = 0; i < C; i++) {
     h[i] = elev[i] - s.sea;
-    const c = cellColour(h[i], temp[i], mEff[i], veg[i]);
-    r[i] = c[0]; gg[i] = c[1]; b[i] = c[2];
+    // Average a few nearby climates so biome borders blend, not snap.
+    let cr = 0, cg = 0, cb = 0;
+    for (const [dt, dm] of JIT) {
+      const c = cellColour(h[i], temp[i] + dt, mEff[i] + dm, veg[i]);
+      cr += c[0]; cg += c[1]; cb += c[2];
+    }
+    r[i] = cr / JIT.length; gg[i] = cg / JIT.length; b[i] = cb / JIT.length;
   }
   packAtlas(g, [h, temp, mEff, ice], outA);
   const v = s.tmpE;
@@ -271,6 +279,7 @@ export function pack(s, outA, outB) {
   packAtlas(g, [r, gg, b, v], outB);
 }
 
+const JIT = [[-0.05, -0.05], [0.05, -0.05], [-0.05, 0.05], [0.05, 0.05], [0, 0]];
 const tmpC = [0, 0, 0];
 export function cellColour(h, t, m, v) {
   if (h <= 0) return mix(PALETTE.sand, PALETTE.rock, Math.min(1, -h / 2), tmpC);
