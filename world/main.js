@@ -48,28 +48,36 @@ export function mountWorld(root) {
   // Timescale buttons.
   const buttons = [...root.querySelectorAll("[data-world-speed]")];
   const clock = root.querySelector("[data-world-clock]");
-  // The pause button toggles: ❚❚ pauses, ▶ resumes the speed you had.
+  // Two buttons: play/pause, and a fast-forward that cycles 1x -> 4x -> 16x
+  // and back, showing one, two or three triangles.
+  const CYCLE = ["1", "4", "16"];
+  const tri = (n) => {
+    let d = "";
+    for (let k = 0; k < n; k++) d += `M${k * 8} 2v12l7-6z`;
+    return `<svg viewBox="0 0 ${n * 8 - 1} 16" style="height:18px;width:${(n * 8 - 1) * 18 / 16}px" aria-hidden="true"><path d="${d}"/></svg>`;
+  };
+  const PAUSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>`;
   let resumeKey = speedKey === "pause" ? "1" : speedKey;
   const pauseBtn = buttons.find((b) => b.dataset.worldSpeed === "pause");
+  const fastBtn = buttons.find((b) => b.dataset.worldSpeed === "cycle");
   function setSpeed(k) {
     if (k !== "pause") resumeKey = k;
     speedKey = k;
     worker.postMessage({ type: "speed", stepsPerSec: visible ? SPEEDS[k] : 0 });
-    for (const b of buttons) {
-      if (b === pauseBtn) continue;
-      b.setAttribute("aria-pressed", String(b.dataset.worldSpeed === k));
+    if (fastBtn) {
+      fastBtn.innerHTML = tri(CYCLE.indexOf(resumeKey) + 1);
+      fastBtn.setAttribute("aria-label", `Speed ${resumeKey}x, click for ${CYCLE[(CYCLE.indexOf(resumeKey) + 1) % CYCLE.length]}x`);
     }
     if (pauseBtn) {
       const paused = k === "pause";
-      pauseBtn.textContent = paused ? "▶" : "❚❚";
+      pauseBtn.innerHTML = paused ? tri(1) : PAUSE;
       pauseBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
       pauseBtn.setAttribute("aria-pressed", String(paused));
     }
   }
-  for (const b of buttons) b.addEventListener("click", () => {
-    const k = b.dataset.worldSpeed;
-    setSpeed(k === "pause" && speedKey === "pause" ? resumeKey : k);
-  });
+  pauseBtn?.addEventListener("click", () => setSpeed(speedKey === "pause" ? resumeKey : "pause"));
+  // Going faster also un-pauses.
+  fastBtn?.addEventListener("click", () => setSpeed(CYCLE[(CYCLE.indexOf(resumeKey) + 1) % CYCLE.length]));
   setSpeed(speedKey);
 
   // Clouds on/off (?clouds=0 starts with them off).

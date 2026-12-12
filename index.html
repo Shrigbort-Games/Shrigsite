@@ -42,7 +42,7 @@
     .hero.world-fallback .world-bar { display: none; }
     .hero-text { position: relative; padding-top: 18vh; pointer-events: none; }
     .world-bar { position: absolute; left: 0; right: 0; bottom: 28px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; letter-spacing: 0.15em; text-transform: uppercase; }
-    .clock { font-family: var(--pixel); font-size: 10px; letter-spacing: 0.05em; font-variant-numeric: tabular-nums; text-shadow: var(--glow); }
+    .clock { font-family: var(--pixel); font-size: 12px; letter-spacing: 0.05em; font-variant-numeric: tabular-nums; color: #fff; text-shadow: 2px 2px 0 #000, 0 0 8px #000, 0 0 14px rgba(0, 0, 0, .8); }
     .bar-right { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
     /* Keys: chunky pixel-font buttons with a hard drop shadow that presses
        in, and faint scanlines. */
@@ -56,6 +56,12 @@
       transition: transform .06s, box-shadow .06s, color .15s, border-color .15s;
     }
     .recenter { width: 38px; min-width: 38px; padding: 0; }
+    .icon { display: inline-flex; align-items: center; justify-content: center; }
+    .icon svg { width: 18px; height: 18px; fill: currentColor; shape-rendering: crispEdges; filter: drop-shadow(0 0 3px rgba(242, 242, 242, .25)); }
+    .icon svg circle, .icon svg [stroke] { shape-rendering: geometricPrecision; }
+    .key.icon { width: 38px; min-width: 38px; padding: 0; }
+    .icon.fast { padding: 0 10px; }
+    .icon.fast svg { width: auto; }
     .speeds { display: flex; gap: 8px; }
     .key:hover, .speeds button:hover { color: #fff; border-color: #fff; }
     .key:active, .speeds button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #3a3a3a; }
@@ -66,7 +72,21 @@
     }
     .key:focus-visible, .speeds button:focus-visible { outline: 2px dashed #f2f2f2; outline-offset: 3px; }
     .world-debug { position: absolute; top: 8px; right: 8px; margin: 0; font-size: 12px; color: #7f7; background: rgba(0,0,0,.6); padding: 6px 8px; }
-    @media (max-width: 700px) { .hero-text { padding-top: 9vh; } .hero { height: 84svh; } }
+    @media (max-width: 700px) {
+      .hero-text { padding-top: 9vh; }
+      /* Phones: the controls get their own strip under the planet instead of
+         covering it. The canvas re-measures itself every frame. */
+      .hero { height: 92svh; display: grid; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
+      .hero canvas, .hero-text { grid-area: 1 / 1; }
+      .hero canvas { position: relative; inset: auto; }
+      .hero-text { align-self: start; }
+      .world-bar { position: static; grid-row: 2; padding: 12px 0 16px; gap: 10px; }
+      .clock { flex-basis: 100%; }
+      .bar-right { gap: 8px; }
+      .key, .speeds button { height: 34px; min-width: 38px; padding: 0 8px; }
+      .recenter, .key.icon { width: 34px; min-width: 34px; }
+      .speeds { gap: 6px; }
+    }
     .mark { margin: 0; font-family: var(--pixel); font-weight: 400; font-size: clamp(22px, 4.4vw, 40px); letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15; text-shadow: 4px 4px 0 #333, 0 0 18px rgba(242, 242, 242, .22); }
     .about { margin: 22px 0 0; max-width: 520px; color: var(--text); font-weight: 700; font-size: 22px; text-shadow: 2px 2px 0 #000, 0 0 10px #000, 0 0 18px rgba(0, 0, 0, .8); }
 
@@ -101,14 +121,12 @@
     <div class="wrap world-bar">
       <span class="clock" data-world-clock aria-live="off">—</span>
       <span class="bar-right">
-      <button type="button" class="key" data-world-clouds aria-pressed="true" title="Show or hide the clouds">Clouds</button>
-      <button type="button" class="key" data-world-plates aria-pressed="false" title="Plate tectonics heat map">Plates</button>
-      <button type="button" class="key recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre">C</button>
+      <button type="button" class="key icon" data-world-clouds aria-pressed="true" aria-label="Clouds" title="Show or hide the clouds"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h4v1h1v1h1v2h1v1h1v1h1v3h-1v1H2v-1H1V9h1V8h2V5h1V4h1z"/></svg></button>
+      <button type="button" class="key icon" data-world-plates aria-pressed="false" aria-label="Plates" title="Plate tectonics heat map"><svg viewBox="0 0 16 16" aria-hidden="true"><defs><mask id="plate-cut"><rect width="16" height="16" fill="#fff"/><path d="M0 10.5 C5 7 10 11.5 16 6" stroke="#000" stroke-width="2.6" fill="none"/></mask></defs><circle cx="8" cy="8" r="7" mask="url(#plate-cut)"/></svg></button>
+      <button type="button" class="key icon recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5 3h6v2h3v8H2V5h3zM8 6.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z"/></svg></button>
       <span class="speeds" role="group" aria-label="Timescale">
-        <button type="button" data-world-speed="pause" aria-label="Pause">❚❚</button>
-        <button type="button" data-world-speed="1">1X</button>
-        <button type="button" data-world-speed="4">4X</button>
-        <button type="button" data-world-speed="16">16X</button>
+        <button type="button" class="icon" data-world-speed="pause" aria-label="Pause"></button>
+        <button type="button" class="icon fast" data-world-speed="cycle" aria-label="Speed" title="Speed: click to go faster, loops back to 1x"></button>
       </span>
       </span>
     </div>
