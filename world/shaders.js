@@ -336,6 +336,8 @@ void main() {
     float h1 = surfaceR(normalize(up + t1 * e), Ad);
     float h2 = surfaceR(normalize(up + t2 * e), Ad);
     vec3 sn = normalize(up - t1 * (h1 - h0) / e - t2 * (h2 - h0) / e);
+    // Lighting reads the relief exaggerated, so low hills still model.
+    vec3 ln = normalize(up - (t1 * (h1 - h0) + t2 * (h2 - h0)) * (2.6 / e));
     // Steep, broken ground: fade out the per-cube detail there.
     float steep = smoothstep(0.08, 0.45, 1.0 - dot(sn, up));
     float level = 1.0 - steep;
@@ -345,10 +347,29 @@ void main() {
     ao = mix(ao, 1.0, steep * 0.7);
     // Cube faces facing up are a touch brighter: the voxel look, kept on
     // level ground and softened on slopes.
-    float side = mix(mix(0.8, 1.0, smoothstep(0.35, 0.95, abs(dot(hitN, up)))), 1.0, steep * 0.8);
-    float diff = max(dot(sn, uSun), 0.0);
+    float side = mix(mix(0.9, 1.0, smoothstep(0.35, 0.95, abs(dot(hitN, up)))), 1.0, steep * 0.8);
+    // On level ground each cube's own faces take the sun, so blocks have a
+    // lit side and a shaded side; on slopes the smooth surface wins.
+    vec3 lnF = normalize(mix(ln, hitN, 0.18 * level));
+    float diff = max(dot(lnF, uSun), 0.0);
+    // Soft sun shadows: walk toward the sun over the height field and keep
+    // the tightest clearance; ridges throw shade across the valleys.
+    float sh = 1.0;
+    vec3 sT = normalize(uSun - up * dot(uSun, up) + 1e-5);
+    float sUp = max(dot(uSun, up), 0.05);
+    float slope = sUp / sqrt(max(1.0 - sUp * sUp, 0.02));
+    for (int k = 1; k <= 4; k++) {
+      float dist = uVox * float(k * k) * 2.5;
+      float ray = h0 + dist * slope;
+      float clear = (ray - surfaceR(normalize(up + sT * dist), Ad)) / (dist * 0.35);
+      sh = min(sh, clamp(clear + 0.5, 0.0, 1.0));
+    }
+    sh = smoothstep(0.0, 1.0, sh);
     float day = smoothstep(-0.25, 0.25, dot(up, uSun));
-    vec3 light = vec3(1.0, 0.96, 0.88) * diff * 1.05 + vec3(0.12, 0.16, 0.26) * (0.35 + 0.65 * day);
+    // Sky from above, a little warm bounce from the ground below.
+    float skyW = 0.5 + 0.5 * dot(ln, up);
+    vec3 amb = (vec3(0.11, 0.15, 0.27) * skyW + vec3(0.07, 0.06, 0.04) * (1.0 - skyW)) * (0.35 + 0.65 * day);
+    vec3 light = vec3(1.0, 0.95, 0.85) * diff * 1.2 * mix(0.32, 1.0, sh) + amb;
     // High ground catches more light, so ranges stand out.
     float alt = smoothstep(1.0, 1.06, length(hitC));
     col = base * light * ao * side * mix(1.15 + 0.45 * alt, 1.0, snow);
@@ -368,11 +389,22 @@ void main() {
     float seaIce = smoothstep(0.0, 0.1, A.a) * 0.7;
     // Waves: each water block gets its own tilt and brightness, drifting with
     // time, so the sea reads as moving voxels rather than glass.
+    // Each block tilts on its own, easing between random facets over time,
+    // so neighbours never share a slope and the sea stays faceted.
+    vec3 cellW = floor(sp / uVox);
+    float ph = uTime * 0.35 / 6.283 + hash3(cellW + 17.0);
+    float fi = floor(ph), fk = smoothstep(0.0, 1.0, fract(ph));
+    vec3 tA = vec3(hash3(cellW + fi), hash3(cellW + fi + 31.0), hash3(cellW + fi + 57.0)) - 0.5;
+    vec3 tB = vec3(hash3(cellW + fi + 1.0), hash3(cellW + fi + 32.0), hash3(cellW + fi + 58.0)) - 0.5;
     vec3 wq = q * 6.0 + vec3(uTime * 0.05, 0.0, uTime * 0.035);
-    vec3 tilt = vec3(noise(wq), noise(wq + 4.1), noise(wq + 8.3)) - 0.5;
-    vec3 wn = normalize(up + tilt * 0.3);
+    vec3 tilt = mix(tA, tB, fk) + (vec3(noise(wq), noise(wq + 4.1), noise(wq + 8.3)) - 0.5) * 0.6;
+    vec3 wn = normalize(up + tilt * 0.45);
     float swell = noise(q * 2.2 + vec3(0.0, uTime * 0.02, 0.0));
-    water *= 0.78 + 0.4 * swell + (hash3(floor(sp / uVox)) - 0.5) * 0.12;
+    water *= 0.76 + 0.4 * swell + (hash3(cellW) - 0.5) * 0.38;
+    // Dark seams where blocks meet.
+    vec3 fw = fract(sp / uVox);
+    vec3 eg = min(fw, 1.0 - fw);
+    water *= mix(0.55, 1.0, smoothstep(0.02, 0.12, min(min(eg.x, eg.y), eg.z)));
     float diff = max(dot(wn, uSun), 0.0);
     vec3 h = normalize(uSun - rd);
     float spec = pow(max(dot(wn, h), 0.0), 220.0) * 0.5 * (1.0 - seaIce);
