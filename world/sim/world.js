@@ -1,0 +1,295 @@
+// The living world: state, one simulation step, and packing for the renderer.
+// Units: elevation in km against a fixed datum; sea level `sea` moves with ice.
+// Temperature and moisture are 0..1, as in AOS2's climate model.
+import { makeGrid, packAtlas, cellOf } from "./grid.js";
+import { stepPlates, reorganise, newPlate, randomAxis } from "./plates.js";
+import { climateFamily, PALETTE } from "./biome.js";
+
+export function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Smooth random field on the sphere: a sum of random plane waves.
+function waves(rng, count, fmin, fmax) {
+  const w = [];
+  for (let n = 0; n < count; n++) {
+    const k = randomAxis(rng), f = fmin + rng() * (fmax - fmin);
+    w.push([k[0] * f, k[1] * f, k[2] * f, rng() * 6.283, 1 / Math.sqrt(f)]);
+  }
+  return (x, y, z) => {
+    let s = 0, a = 0;
+    for (const [kx, ky, kz, ph, amp] of w) { s += Math.sin(kx * x + ky * y + kz * z + ph) * amp; a += amp; }
+    return s / a;
+  };
+}
+
+export const YEARS_PER_STEP = 1e6;
+
+export function createWorld(seed = 1, N = 80) {
+  const rng = mulberry32(seed);
+  const g = makeGrid(N);
+  const C = g.C;
+  const F = () => new Float32Array(C);
+  const s = {
+    g, rng, seed, step: 0,
+    cellAngle: Math.PI / 2 / N,
+    plate: new Uint8Array(C), elev: F(), cont: F(), age: F(),
+    temp: F(), moist: F(), ice: F(), veg: F(),
+    tmpPlate: new Uint8Array(C), tmpA: F(), tmpB: F(), tmpC: F(), tmpD: F(), tmpE: F(),
+    upwind: new Int32Array(C), mEff: F(),
+    sea: 0, landFrac: 0, iceFrac: 0, globalT: 0,
+    nextReorg: 250, plates: [],
+  };
+
+  // Plates: Voronoi over random seeds, borders roughened by noise.
+  const P = 9 + Math.floor(rng() * 3);
+  const seeds = [];
+  for (let k = 0; k < P; k++) { seeds.push(randomAxis(rng)); s.plates.push(newPlate(rng, s.cellAngle)); }
+  const rough = waves(rng, 24, 3, 9);
+  const conti = waves(rng, 28, 1.5, 6);
+  const detail = waves(rng, 40, 6, 18);
+  const cv = new Float32Array(C);
+  for (let i = 0; i < C; i++) {
+    const x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2];
+    let best = 0, bd = -9;
+    for (let k = 0; k < P; k++) {
+      const d = seeds[k][0] * x + seeds[k][1] * y + seeds[k][2] * z + rough(x * 1.3, y * 1.3, z * 1.3) * 0.25;
+      if (d > bd) { bd = d; best = k; }
+    }
+    s.plate[i] = best;
+    cv[i] = conti(x, y, z);
+  }
+  // Continents: the top ~34% of a smooth field.
+  const sorted = Float32Array.from(cv).sort();
+  const thr = sorted[Math.floor(C * 0.66)];
+  for (let i = 0; i < C; i++) {
+    const x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2];
+    const d = detail(x, y, z);
+    if (cv[i] > thr) {
+      s.cont[i] = 1;
+      s.elev[i] = 0.25 + (cv[i] - thr) * 3 + d * 0.5;
+    } else {
+      s.cont[i] = 0;
+      s.age[i] = 40 + rng() * 120;
+      s.elev[i] = -3.5 + d * 0.6 + Math.max(0, cv[i] - thr + 0.12) * 12;
+    }
+    s.moist[i] = 0.5;
+  }
+
+  // Prevailing winds by latitude band: trades and polar easterlies blow
+  // west, the mid-latitude westerlies blow east. Moisture comes from upwind.
+  const da = s.cellAngle * 1.6;
+  for (let i = 0; i < C; i++) {
+    const x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2];
+    let ex = z, ez = -x;
+    const el = Math.hypot(ex, ez);
+    if (el < 1e-4) { s.upwind[i] = i; continue; }
+    ex /= el; ez /= el;
+    const L = Math.abs(g.lat[i]);
+    const dir = L < 0.52 || L > 1.05 ? 1 : -1; // upwind side: east for easterlies
+    s.upwind[i] = cellOf(g, x + ex * da * dir, y, z + ez * da * dir);
+  }
+
+  for (let n = 0; n < 40; n++) climate(s);
+  return s;
+}
+
+function landFraction(s) {
+  let n = 0;
+  for (let i = 0; i < s.g.C; i++) if (s.elev[i] > s.sea) n++;
+  return n / s.g.C;
+}
+
+// Global temperature: orbital-style cycles (ice ages) over a slow
+// hothouse/icehouse swing. Compressed so they are visible in a minute.
+function globalTemp(step) {
+  const t = step;
+  return 0.07 * Math.sin((t / 260) * 6.283) + 0.045 * Math.sin((t / 97) * 6.283 + 1) +
+    0.025 * Math.sin((t / 41) * 6.283 + 2) + 0.05 * Math.sin((t / 1900) * 6.283 + 4);
+}
+
+function climate(s) {
+  const { g, elev, temp, moist, ice, mEff, upwind } = s;
+  const { C, nbr, lat } = g;
+  const sea = s.sea;
+  s.globalT = globalTemp(s.step);
+  for (let i = 0; i < C; i++) {
+    const h = elev[i] - sea;
+    const L = lat[i];
+    let t = Math.pow(Math.cos(L), 1.5) * 1.05 - 0.04 - Math.max(0, h) * 0.085 + s.globalT;
+    if (h <= 0) t = t * 0.85 + 0.07; // oceans moderate
+    if (ice[i] > 0.4) t -= 0.04;     // ice reflects sunlight
+    temp[i] = t < 0 ? 0 : t > 1 ? 1 : t;
+
+    let m;
+    if (h <= 0) m = 1;
+    else {
+      const u = upwind[i];
+      m = moist[u] * 0.968 - Math.max(0, elev[i] - elev[u]) * 0.22;
+      let nb = 0;
+      for (let a = 0; a < 4; a++) nb += moist[nbr[i * 4 + a]];
+      m = m * 0.75 + nb * 0.0625;
+    }
+    moist[i] = m < 0 ? 0 : m > 1 ? 1 : m;
+    const A = Math.abs(L);
+    let me = moist[i] * (1 - 0.38 * Math.exp(-(((A - 0.47) / 0.15) ** 2))) + 0.22 * Math.exp(-((L / 0.16) ** 2));
+    mEff[i] = me < 0 ? 0 : me > 1 ? 1 : me;
+  }
+}
+
+function surface(s) {
+  const { g, elev, cont, age, ice, veg, temp, mEff } = s;
+  const { C, nbr } = g;
+  const sea = s.sea;
+  const E = s.tmpA;
+
+  // Continents hold together, Game of Life style: a lone speck of crust
+  // sinks, a hole ringed by continent fills in. Coves surrounded on two
+  // sides accrete new crust when collisions have eaten too much.
+  const K = s.tmpE;
+  K.set(cont);
+  let contCells = 0;
+  for (let i = 0; i < C; i++) if (K[i] > 0.5) contCells++;
+  const accrete = Math.max(0, 0.34 * C - contCells) / (C * 0.04) * 0.2;
+  for (let i = 0; i < C; i++) {
+    let n = 0, ne = 0;
+    for (let a = 0; a < 4; a++) { const j = nbr[i * 4 + a]; if (K[j] > 0.5) { n++; ne += elev[j]; } }
+    if (K[i] > 0.5) {
+      if (n === 0 || (n === 1 && s.rng() < 0.15)) { cont[i] = 0; age[i] = 60; elev[i] = Math.min(elev[i], sea - 0.9); }
+    } else if (n === 4 || (n >= 2 && s.rng() < accrete)) {
+      cont[i] = 1; elev[i] = Math.max(elev[i], n === 4 ? ne / n : sea + 0.1 + s.rng() * 0.2);
+    }
+  }
+  E.set(elev);
+  for (let i = 0; i < C; i++) {
+    const h = elev[i];
+    const isCont = cont[i] > 0.5;
+    // Land and sea floor weather separately: a coast is a shelf, not a
+    // slope down to the abyss.
+    let lap = 0, shelf = false;
+    for (let a = 0; a < 4; a++) {
+      const j = nbr[i * 4 + a];
+      if (isCont) lap += (cont[j] > 0.5 ? E[j] : Math.max(E[j], sea - 0.4)) - h;
+      else if (cont[j] > 0.5) shelf = true;
+      else lap += E[j] - h;
+    }
+    let e = h;
+    if (isCont) {
+      // Rain and frost wear land down; high peaks faster.
+      e += lap * (h > sea ? 0.03 : 0.02);
+      e += (0.7 - e) * (e > 1.8 ? 0.006 : 0.004);
+      if (e > 9) e = 9;
+    } else {
+      age[i] += 1;
+      e += lap * 0.015;
+      const target = shelf ? -0.7 : -1.6 - 3.0 * Math.min(1, Math.sqrt(age[i] / 160));
+      e += (target - e) * 0.05;
+      if (e > sea + 0.05) cont[i] = 1; // islands that reach air become land
+    }
+    elev[i] = e;
+  }
+
+  // Keep the planet from drowning or drying out: continents rise or settle.
+  s.landFrac = landFraction(s);
+  const push = s.landFrac < 0.27 ? 0.012 : s.landFrac > 0.42 ? -0.012 : 0;
+  if (push) for (let i = 0; i < C; i++) if (cont[i] > 0.5) elev[i] += push;
+
+  // Ice sheets grow in the cold, melt in the warm, and creep outward.
+  const I = s.tmpB;
+  I.set(ice);
+  let vol = 0, iceCells = 0;
+  for (let i = 0; i < C; i++) {
+    if (elev[i] <= sea) { ice[i] = 0; continue; }
+    const t = temp[i];
+    let v = I[i];
+    if (t < 0.3) v += 0.035 * ((0.3 - t) / 0.3) * (0.25 + mEff[i]);
+    else v -= 0.05 * ((t - 0.3) / 0.3) + 0.002;
+    let flow = 0;
+    for (let a = 0; a < 4; a++) flow += I[nbr[i * 4 + a]] - I[i];
+    v += flow * 0.06;
+    v = v < 0 ? 0 : v > 3 ? 3 : v;
+    ice[i] = v;
+    vol += v;
+    if (v > 0.05) iceCells++;
+  }
+  s.iceFrac = iceCells / C;
+  // Water locked in ice comes out of the sea.
+  const target = 0.05 - (vol / C) * 1.6;
+  s.sea += (target - s.sea) * 0.08;
+
+  // Life: spreads from neighbours into suitable ground, dies back where the
+  // climate turns. Bare new land greens over from its edges.
+  const V = s.tmpC;
+  V.set(veg);
+  for (let i = 0; i < C; i++) {
+    if (elev[i] <= sea || ice[i] > 0.15) { veg[i] = V[i] * 0.6; continue; }
+    const t = temp[i], m = mEff[i];
+    const suit = sstep(0.14, 0.4, t) * sstep(0.05, 0.42, m) * (1 - sstep(3.0, 4.5, elev[i] - sea));
+    let nb = 0;
+    for (let a = 0; a < 4; a++) nb += V[nbr[i * 4 + a]];
+    let v = V[i];
+    v += 0.12 * (0.01 + nb * 0.25) * suit * (1 - v);
+    v -= 0.04 * (1 - suit) * v;
+    veg[i] = v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+}
+
+function sstep(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+export function step(s) {
+  stepPlates(s);
+  surface(s);
+  climate(s);
+  s.step++;
+  if (s.step >= s.nextReorg) {
+    reorganise(s);
+    s.nextReorg = s.step + 300 + Math.floor(s.rng() * 500);
+  }
+}
+
+// Two atlases for the renderer:
+//   A = [height above sea (km), temperature, moisture, ice (km)]
+//   B = [r, g, b, vegetation]
+export function pack(s, outA, outB) {
+  const { g, elev, temp, mEff, ice, veg } = s;
+  const C = g.C;
+  const h = s.tmpA, r = s.tmpB, gg = s.tmpC, b = s.tmpD;
+  for (let i = 0; i < C; i++) {
+    h[i] = elev[i] - s.sea;
+    const c = cellColour(h[i], temp[i], mEff[i], veg[i]);
+    r[i] = c[0]; gg[i] = c[1]; b[i] = c[2];
+  }
+  packAtlas(g, [h, temp, mEff, ice], outA);
+  const v = s.tmpE;
+  v.set(veg);
+  packAtlas(g, [r, gg, b, v], outB);
+}
+
+const tmpC = [0, 0, 0];
+export function cellColour(h, t, m, v) {
+  if (h <= 0) return mix(PALETTE.sand, PALETTE.rock, Math.min(1, -h / 2), tmpC);
+  let bare;
+  if (h < 0.08) bare = PALETTE.sand;
+  else if (t > 0.5 && m < 0.35) bare = PALETTE.desert;
+  else if (t < 0.24) bare = PALETTE.tundra;
+  else bare = PALETTE.rock;
+  const life = PALETTE[climateFamily(t, m)];
+  const c = mix(bare, life, Math.min(1, v * 1.15), tmpC);
+  if (h > 2.6) mix(c, PALETTE.mountain, Math.min(1, (h - 2.6) / 1.2) * (1 - v * 0.6), c);
+  return c;
+}
+
+function mix(a, b, k, out) {
+  out[0] = a[0] + (b[0] - a[0]) * k;
+  out[1] = a[1] + (b[1] - a[1]) * k;
+  out[2] = a[2] + (b[2] - a[2]) * k;
+  return out;
+}

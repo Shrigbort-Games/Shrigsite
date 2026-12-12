@@ -1,0 +1,233 @@
+// GLSL for the voxel planet. One full-screen triangle; every pixel traces a
+// ray into a thin shell of cubes around a unit sphere. The cubes are on a
+// Cartesian grid (size uVox); a cube is solid if its centre lies below the
+// terrain surface read from the simulation atlas. Cost scales with pixels,
+// not with the number of cubes.
+
+export const VERT = `#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main() { vUv = aPos; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+export const FRAG = `#version 300 es
+precision highp float;
+precision highp sampler3D;
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uA0, uA1, uB0, uB1; // previous / current sim atlases
+uniform sampler3D uNoise;
+uniform float uMix, uN, uVox, uMaxR, uTime, uCloudT, uAspect, uZoom;
+uniform int uSteps;
+uniform mat3 uInvRot;   // view -> planet
+uniform vec3 uSun;      // planet space
+uniform vec2 uOffset;   // planet centre on screen (NDC)
+
+const float PI = 3.14159265;
+const float LAND_BASE = 0.0035;  // first block above the waterline
+const float KM = 0.0062;         // radius per km of height (exaggerated)
+const float ICE_KM = 0.004;
+
+// Cube-sphere face lookup, mirroring world/sim/grid.js.
+vec2 atlasUV(vec3 d) {
+  vec3 a = abs(d);
+  vec3 n, U, V; float f;
+  if (a.x >= a.y && a.x >= a.z) {
+    if (d.x > 0.0) { f = 0.0; n = vec3(1,0,0); U = vec3(0,0,-1); V = vec3(0,1,0); }
+    else           { f = 1.0; n = vec3(-1,0,0); U = vec3(0,0,1); V = vec3(0,1,0); }
+  } else if (a.y >= a.z) {
+    if (d.y > 0.0) { f = 2.0; n = vec3(0,1,0); U = vec3(1,0,0); V = vec3(0,0,-1); }
+    else           { f = 3.0; n = vec3(0,-1,0); U = vec3(1,0,0); V = vec3(0,0,1); }
+  } else {
+    if (d.z > 0.0) { f = 4.0; n = vec3(0,0,1); U = vec3(1,0,0); V = vec3(0,1,0); }
+    else           { f = 5.0; n = vec3(0,0,-1); U = vec3(-1,0,0); V = vec3(0,1,0); }
+  }
+  float dn = dot(d, n);
+  vec2 uv = atan(vec2(dot(d, U), dot(d, V)) / dn) * (4.0 / PI);
+  vec2 cell = clamp((uv * 0.5 + 0.5) * uN, vec2(0.5), vec2(uN - 0.5));
+  vec2 org = vec2(mod(f, 3.0), floor(f / 3.0)) * uN;
+  return (org + cell) / vec2(3.0 * uN, 2.0 * uN);
+}
+
+vec4 simA(vec2 uv) { return mix(texture(uA0, uv), texture(uA1, uv), uMix); }
+vec4 simB(vec2 uv) { return mix(texture(uB0, uv), texture(uB1, uv), uMix); }
+
+float noise(vec3 p) { return texture(uNoise, p).r; }
+
+// Terrain radius in direction d (unit). Below sea level returns < 1.
+float surfaceR(vec3 d, out vec4 A) {
+  vec2 uv = atlasUV(d);
+  A = simA(uv);
+  // Fractal coastline: the sim's coast is a few hundred km wide per cell,
+  // so roughen where land meets water below that scale.
+  float h = A.r + (noise(d * 0.55) - 0.5) * 0.9 + (noise(d * 1.6) - 0.5) * 0.45;
+  if (h <= 0.0) return 1.0 + h * 0.002 - 0.01;
+  float relief = smoothstep(0.0, 0.5, h);
+  float hills = (noise(d * 0.8 + 7.0) - 0.35) * 0.022 + (noise(d * 2.4) - 0.5) * 0.007;
+  return 1.0 + LAND_BASE + h * KM + max(hills, -0.002) * relief + A.a * ICE_KM;
+}
+
+vec2 sphere(vec3 ro, vec3 rd, float r) {
+  float b = dot(ro, rd), c = dot(ro, ro) - r * r, h = b * b - c;
+  if (h < 0.0) return vec2(-1.0);
+  h = sqrt(h);
+  return vec2(-b - h, -b + h);
+}
+
+float hash3(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+
+vec3 sunLight(vec3 n, vec3 up) {
+  float l = max(dot(n, uSun), 0.0) * 0.65 + max(dot(up, uSun), 0.0) * 0.55;
+  float day = smoothstep(-0.25, 0.25, dot(up, uSun));
+  return vec3(1.0, 0.96, 0.88) * l + vec3(0.12, 0.16, 0.26) * (0.35 + 0.65 * day);
+}
+
+float cloudDensity(vec3 d, float lat) {
+  // Two phases of wind-advected noise, cross-faded so the bands never shear
+  // into stripes however long the page stays open.
+  float w = mix(-1.0, 1.4, smoothstep(0.35, 0.6, abs(lat))) * (1.0 - 1.7 * smoothstep(0.95, 1.15, abs(lat)));
+  float T = 40.0;
+  float p0 = fract(uCloudT / T), p1 = fract(uCloudT / T + 0.5);
+  float a0 = w * p0 * T * 0.02, a1 = w * p1 * T * 0.02;
+  vec3 d0 = vec3(cos(a0) * d.x - sin(a0) * d.z, d.y, sin(a0) * d.x + cos(a0) * d.z);
+  vec3 d1 = vec3(cos(a1) * d.x - sin(a1) * d.z, d.y, sin(a1) * d.x + cos(a1) * d.z);
+  float n0 = noise(d0 * 0.32 + vec3(0.0, 0.0, uCloudT * 0.0015)) * 0.6 + noise(d0 * 0.9) * 0.4;
+  float n1 = noise(d1 * 0.32 + vec3(5.2, 1.3, uCloudT * 0.0015)) * 0.6 + noise(d1 * 0.9 + 3.1) * 0.4;
+  float n = mix(n0, n1, abs(2.0 * p0 - 1.0));
+  // Wet belts (equator, mid-latitude storm tracks) are cloudier.
+  float belt = 0.55 + 0.35 * exp(-pow(lat / 0.2, 2.0)) + 0.25 * exp(-pow((abs(lat) - 0.95) / 0.2, 2.0))
+             - 0.25 * exp(-pow((abs(lat) - 0.45) / 0.12, 2.0));
+  return smoothstep(0.58, 0.72, n * belt + 0.12);
+}
+
+void main() {
+  vec2 p = vUv - uOffset;
+  p.x *= uAspect;
+  vec3 roV = vec3(0.0, 0.0, 3.2);
+  vec3 rdV = normalize(vec3(p * uZoom, -1.6));
+  vec3 ro = uInvRot * roV, rd = uInvRot * rdV;
+
+  vec3 col = vec3(0.0);
+  float cloudR = uMaxR + 0.012;
+  vec2 tOuter = sphere(ro, rd, cloudR + 0.01);
+
+  // Atmosphere glow around the limb.
+  float b = dot(ro, rd);
+  vec3 closest = ro - rd * b;
+  float dmin = length(closest);
+  vec3 limbUp = closest / max(dmin, 1e-4);
+  float sunSide = smoothstep(-0.4, 0.6, dot(limbUp, uSun));
+  if (dmin > 1.0) col += vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.028) * (0.15 + 0.85 * sunSide) * 0.9;
+
+  if (tOuter.x < 0.0) { outColor = vec4(col, 1.0); return; }
+
+  vec2 tShell = sphere(ro, rd, uMaxR);
+  vec2 tSea = sphere(ro, rd, 1.0);
+  float tEnd = tSea.x > 0.0 ? tSea.x : tShell.y;
+
+  bool hit = false;
+  vec3 hitN = vec3(0.0), hitC = vec3(0.0);
+  vec4 hitA = vec4(0.0);
+  float hitDepth = 0.0;
+
+  if (tShell.x > 0.0) {
+    float t = tShell.x + 1e-4;
+    vec3 pos = ro + rd * t;
+    vec3 cell = floor(pos / uVox);
+    vec3 stp = sign(rd);
+    vec3 tDelta = abs(uVox / rd);
+    vec3 tMax = ((cell + max(stp, 0.0)) * uVox - ro) / rd;
+    vec3 nrm = -stp * vec3(0.0, 0.0, 1.0);
+    vec3 lastAxis = vec3(0.0);
+    for (int i = 0; i < 400; i++) {
+      if (i >= uSteps || t > tEnd) break;
+      vec3 c = (cell + 0.5) * uVox;
+      float r = length(c);
+      vec4 A;
+      float sR = surfaceR(c / r, A);
+      if (r < sR && r > 1.0) {
+        hit = true; hitC = c; hitA = A; hitDepth = sR - r;
+        hitN = dot(lastAxis, lastAxis) > 0.0 ? -stp * lastAxis : normalize(c);
+        break;
+      }
+      float gap = r - sR;
+      if (gap > 5.0 * uVox) {
+        // Far above the ground: leap, then resume cube stepping.
+        t += gap * 0.55;
+        pos = ro + rd * t;
+        cell = floor(pos / uVox);
+        tMax = ((cell + max(stp, 0.0)) * uVox - ro) / rd;
+        lastAxis = vec3(0.0);
+        continue;
+      }
+      if (tMax.x < tMax.y && tMax.x < tMax.z) { t = tMax.x; tMax.x += tDelta.x; cell.x += stp.x; lastAxis = vec3(1,0,0); }
+      else if (tMax.y < tMax.z)               { t = tMax.y; tMax.y += tDelta.y; cell.y += stp.y; lastAxis = vec3(0,1,0); }
+      else                                    { t = tMax.z; tMax.z += tDelta.z; cell.z += stp.z; lastAxis = vec3(0,0,1); }
+    }
+  }
+
+  vec3 surfP;
+  if (hit) {
+    vec3 up = normalize(hitC);
+    vec2 uv = atlasUV(up);
+    vec4 B = simB(uv);
+    vec3 base = B.rgb;
+    // Ice sheets, and snow on cold peaks.
+    float snow = max(smoothstep(0.03, 0.25, hitA.a), smoothstep(0.24, 0.12, hitA.g) * smoothstep(0.6, 1.4, hitA.r));
+    base = mix(base, vec3(0.93, 0.95, 0.98), snow);
+    float jitter = hash3(floor(hitC / uVox)) * 0.12 - 0.06;
+    base *= 1.0 + jitter;
+    float ao = mix(0.55, 1.0, smoothstep(3.0 * uVox, 0.0, hitDepth));
+    float side = abs(dot(hitN, up)) > 0.7 ? 1.0 : 0.82;
+    col = base * sunLight(hitN, up) * ao * side;
+    surfP = hitC;
+  } else if (tSea.x > 0.0) {
+    vec3 sp = ro + rd * tSea.x;
+    vec3 up = normalize(sp);
+    // Colour the sea per voxel column so shallows read as blocks too.
+    vec3 q = normalize((floor(sp / uVox) + 0.5) * uVox);
+    vec4 A = simA(atlasUV(q));
+    A.r += (noise(q * 0.55) - 0.5) * 0.9 + (noise(q * 1.6) - 0.5) * 0.45;
+    float depth = -A.r;
+    vec3 water = mix(vec3(0.17, 0.56, 0.6), vec3(0.06, 0.16, 0.38), smoothstep(0.05, 1.1, depth));
+    water = mix(water, vec3(0.03, 0.07, 0.22), smoothstep(1.5, 4.5, depth));
+    float seaIce = smoothstep(0.13, 0.07, A.g);
+    float diff = max(dot(up, uSun), 0.0);
+    vec3 h = normalize(uSun - rd);
+    float spec = pow(max(dot(up, h), 0.0), 400.0) * 0.45 * (1.0 - seaIce);
+    float fres = pow(1.0 - max(dot(up, -rd), 0.0), 4.0);
+    vec3 ice = vec3(0.85, 0.9, 0.95);
+    col = mix(water, ice, seaIce) * (diff * 0.9 + 0.1) + spec + fres * vec3(0.25, 0.45, 0.8) * 0.5 * (0.2 + diff);
+    surfP = sp;
+  }
+
+  if (hit || tSea.x > 0.0) {
+    vec3 up = normalize(surfP);
+    // Cloud shadow on the ground.
+    float lat = asin(clamp(up.y, -1.0, 1.0));
+    col *= 1.0 - 0.35 * cloudDensity(normalize(up + uSun * 0.02), lat);
+    // Haze toward the limb.
+    float limb = pow(1.0 - max(dot(up, -rd), 0.0), 3.0);
+    col = mix(col, vec3(0.35, 0.55, 0.95) * (0.2 + 0.8 * max(dot(up, uSun), 0.0)), limb * 0.45);
+  }
+
+  // Blocky cloud layer.
+  vec2 tc = sphere(ro, rd, cloudR);
+  if (tc.x > 0.0) {
+    vec3 cp = ro + rd * tc.x;
+    float cv = uVox * 3.0;
+    vec3 q = normalize((floor(cp / cv) + 0.5) * cv);
+    float lat = asin(clamp(q.y, -1.0, 1.0));
+    float dens = cloudDensity(q, lat);
+    if (dens > 0.0) {
+      float lit = max(dot(q, uSun), 0.0) * 0.85 + 0.15;
+      col = mix(col, vec3(1.0) * lit, dens * 0.82);
+    }
+  }
+
+  outColor = vec4(pow(col, vec3(0.92)), 1.0);
+}`;

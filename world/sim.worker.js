@@ -1,0 +1,58 @@
+// Runs the world simulation off the main thread and posts packed atlases.
+//   in:  {type:"init", seed, N, stepsPerSec}  {type:"speed", stepsPerSec}
+//        {type:"return", a, b}  (buffers handed back for reuse)
+//   out: {type:"frame", a, b, N, step, years, sea, iceFrac, landFrac}
+import { createWorld, step, pack, YEARS_PER_STEP } from "./sim/world.js";
+
+let s = null, rate = 6, owed = 0, last = 0, pool = [];
+const MAX_POSTS_PER_SEC = 20;
+let lastPost = 0, dirty = true;
+
+function buffers() {
+  const n = 3 * s.g.N * 2 * s.g.N * 4;
+  return pool.pop() || [new Float32Array(n), new Float32Array(n)];
+}
+
+function post() {
+  if (!pool.length && lastPost) return; // renderer hasn't returned buffers yet
+  const [a, b] = buffers();
+  pack(s, a, b);
+  postMessage({
+    type: "frame", a, b, N: s.g.N, step: s.step, years: s.step * YEARS_PER_STEP,
+    sea: s.sea, iceFrac: s.iceFrac, landFrac: s.landFrac, rate,
+  }, [a.buffer, b.buffer]);
+  lastPost = performance.now();
+  dirty = false;
+}
+
+function tick() {
+  const now = performance.now();
+  const dt = Math.min(0.25, (now - last) / 1000);
+  last = now;
+  owed += dt * rate;
+  // Run what we owe, but never more than ~12 ms of work per tick.
+  const t0 = now;
+  while (owed >= 1 && performance.now() - t0 < 12) { step(s); owed -= 1; dirty = true; }
+  if (owed > rate) owed = rate; // fell behind: drop, don't spiral
+  if (dirty && now - lastPost > 1000 / MAX_POSTS_PER_SEC) post();
+  setTimeout(tick, rate > 0 ? 4 : 50);
+}
+
+onmessage = (e) => {
+  const m = e.data;
+  if (m.type === "init") {
+    s = createWorld(m.seed, m.N);
+    for (let n = 0; n < (m.warmup ?? 160); n++) step(s); // let life take hold first
+    rate = m.stepsPerSec ?? rate;
+    last = performance.now();
+    pool = [];
+    lastPost = 0;
+    post();
+    tick();
+  } else if (m.type === "speed") {
+    rate = m.stepsPerSec;
+    dirty = true;
+  } else if (m.type === "return") {
+    if (s && m.a.length === 3 * s.g.N * 2 * s.g.N * 4) pool.push([m.a, m.b]);
+  }
+};
