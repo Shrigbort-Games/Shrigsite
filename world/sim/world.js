@@ -2,7 +2,7 @@
 // Units: elevation in km against a fixed datum; sea level `sea` moves with ice.
 // Temperature and moisture are 0..1, as in AOS2's climate model.
 import { makeGrid, packAtlas, cellOf } from "./grid.js";
-import { stepPlates, reorganise, newPlate, randomAxis } from "./plates.js";
+import { stepPlates, reorganise, newPlate, randomAxis, growPlates, suture, aimPoles, initPlates, writeBack, rebase, REBASE } from "./plates.js";
 import { climateFamily, PALETTE } from "./biome.js";
 
 export function mulberry32(a) {
@@ -46,25 +46,13 @@ export function createWorld(seed = 1, N = 80) {
     nextReorg: 250, plates: [],
   };
 
-  // Plates: Voronoi over random seeds, borders roughened by noise.
+  // Continents first: the top ~34% of a smooth field.
   const P = 9 + Math.floor(rng() * 3);
-  const seeds = [];
-  for (let k = 0; k < P; k++) { seeds.push(randomAxis(rng)); s.plates.push(newPlate(rng, s.cellAngle)); }
-  const rough = waves(rng, 24, 3, 9);
+  for (let k = 0; k < P; k++) s.plates.push(newPlate(rng, s.cellAngle));
   const conti = waves(rng, 28, 1.5, 6);
   const detail = waves(rng, 40, 6, 18);
   const cv = new Float32Array(C);
-  for (let i = 0; i < C; i++) {
-    const x = g.pos[i * 3], y = g.pos[i * 3 + 1], z = g.pos[i * 3 + 2];
-    let best = 0, bd = -9;
-    for (let k = 0; k < P; k++) {
-      const d = seeds[k][0] * x + seeds[k][1] * y + seeds[k][2] * z + rough(x * 1.3, y * 1.3, z * 1.3) * 0.25;
-      if (d > bd) { bd = d; best = k; }
-    }
-    s.plate[i] = best;
-    cv[i] = conti(x, y, z);
-  }
-  // Continents: the top ~34% of a smooth field.
+  for (let i = 0; i < C; i++) cv[i] = conti(g.pos[i * 3], g.pos[i * 3 + 1], g.pos[i * 3 + 2]);
   const sorted = Float32Array.from(cv).sort();
   const thr = sorted[Math.floor(C * 0.66)];
   for (let i = 0; i < C; i++) {
@@ -75,11 +63,17 @@ export function createWorld(seed = 1, N = 80) {
       s.elev[i] = 0.25 + (cv[i] - thr) * 3 + d * 0.5;
     } else {
       s.cont[i] = 0;
-      s.age[i] = 40 + rng() * 120;
-      s.elev[i] = -3.5 + d * 0.6 + Math.max(0, cv[i] - thr + 0.12) * 12;
+      s.age[i] = 160;
+      s.elev[i] = -4.2 + d * 0.3;
     }
     s.moist[i] = 0.5;
   }
+  // Then plates grow out from seeds; crossing continent is costly, so plate
+  // borders settle in the oceans and continents ride whole on one plate.
+  growPlates(s, P, rng);
+  suture(s);
+  aimPoles(s);
+  initPlates(s);
 
   // Prevailing winds by latitude band: trades and polar easterlies blow
   // west, the mid-latitude westerlies blow east. Moisture comes from upwind.
@@ -181,8 +175,8 @@ function surface(s) {
     let e = h;
     if (isCont) {
       // Rain and frost wear land down; high peaks faster.
-      e += lap * (h > sea ? 0.03 : 0.02);
-      e += (0.7 - e) * (e > 1.8 ? 0.006 : 0.004);
+      e += lap * (h > sea ? 0.022 : 0.02);
+      e += (0.7 - e) * (e > 1.8 ? 0.0025 : 0.004);
       if (e > 9) e = 9;
     } else {
       age[i] += 1;
@@ -248,7 +242,9 @@ export function step(s) {
   stepPlates(s);
   surface(s);
   climate(s);
+  writeBack(s);
   s.step++;
+  if (s.step % REBASE === 0) { suture(s); rebase(s); }
   if (s.step >= s.nextReorg) {
     reorganise(s);
     s.nextReorg = s.step + 300 + Math.floor(s.rng() * 500);

@@ -17,7 +17,8 @@ export function mountWorld(root) {
   const renderer = createRenderer(canvas);
   if (!renderer) { root.classList.add("world-fallback"); return; }
 
-  const debug = new URLSearchParams(location.search).has("debug");
+  const q = new URLSearchParams(location.search);
+  const debug = q.has("debug");
   const coarse = matchMedia("(pointer: coarse)").matches;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let tier = coarse ? 2 : 1;
@@ -25,7 +26,7 @@ export function mountWorld(root) {
 
   const worker = new Worker(new URL("./sim.worker.js", import.meta.url), { type: "module" });
   const N = coarse ? 64 : 80;
-  worker.postMessage({ type: "init", seed: (Math.random() * 2 ** 31) | 0, N, stepsPerSec: SPEEDS[speedKey] });
+  worker.postMessage({ type: "init", seed: q.has("seed") ? +q.get("seed") : (Math.random() * 2 ** 31) | 0, N, stepsPerSec: SPEEDS[speedKey] });
   let stats = null, visible = true;
   worker.onmessage = (e) => {
     const m = e.data;
@@ -47,23 +48,54 @@ export function mountWorld(root) {
   for (const b of buttons) b.addEventListener("click", () => setSpeed(b.dataset.worldSpeed));
   setSpeed(speedKey);
 
-  // Rotation: drag with inertia; slow spin when left alone.
-  let yaw = 0.6, pitch = 0.32, vYaw = 0, vPitch = 0, dragging = false, lastX = 0, lastY = 0, idleAt = 0;
+  // Rotation: one-finger / mouse drag with inertia; pinch (two fingers, or
+  // a trackpad pinch) zooms. Slow spin when left alone.
+  let yaw = 0.6, pitch = 0.32, vYaw = 0, vPitch = 0, idleAt = 0, zoom = 1, zoomTarget = 1;
+  const pts = new Map();
+  let pinchD = 0;
+  const dragging = () => pts.size > 0;
+  const spread = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   canvas.addEventListener("pointerdown", (e) => {
-    dragging = true; lastX = e.clientX; lastY = e.clientY; vYaw = vPitch = 0;
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    vYaw = vPitch = 0;
+    if (pts.size === 2) pinchD = spread();
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
-    const k = 4 / canvas.clientHeight;
-    const dx = (e.clientX - lastX) * k, dy = (e.clientY - lastY) * k;
-    lastX = e.clientX; lastY = e.clientY;
-    yaw += dx; pitch = clamp(pitch + dy, -1.3, 1.3);
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    if (pts.size >= 2) {
+      p.x = e.clientX; p.y = e.clientY;
+      const d = spread();
+      if (pinchD > 0) zoomTarget = clamp(zoomTarget * d / pinchD, 1, 5);
+      pinchD = d;
+      return;
+    }
+    const k = 4 / canvas.clientHeight / zoom;
+    const dx = (e.clientX - p.x) * k, dy = (e.clientY - p.y) * k;
+    p.x = e.clientX; p.y = e.clientY;
+    yaw += dx; pitch = clamp(pitch + dy, -1.4, 1.4);
     vYaw = dx * 60; vPitch = dy * 60;
   });
-  const end = () => { dragging = false; idleAt = performance.now(); };
+  const end = (e) => {
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinchD = 0;
+    if (pts.size === 1) vYaw = vPitch = 0;
+    idleAt = performance.now();
+  };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
+  // Trackpad pinch arrives as ctrl+wheel (Chrome, Firefox, Edge) or as
+  // gesture events (Safari). A plain wheel still scrolls the page.
+  canvas.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    zoomTarget = clamp(zoomTarget * Math.exp(-e.deltaY * 0.01), 1, 5);
+  }, { passive: false });
+  let gestureStart = 1;
+  canvas.addEventListener("gesturestart", (e) => { e.preventDefault(); gestureStart = zoomTarget; });
+  canvas.addEventListener("gesturechange", (e) => { e.preventDefault(); zoomTarget = clamp(gestureStart * e.scale, 1, 5); });
+  canvas.addEventListener("dblclick", () => { zoomTarget = zoomTarget > 1.5 ? 1 : 2.5; });
 
   // Pause everything when the hero is off screen or the tab is hidden.
   let raf = 0;
@@ -94,10 +126,11 @@ export function mountWorld(root) {
     const T = TIERS[tier];
     resize(canvas, T.scale);
 
-    if (!dragging) {
-      yaw += vYaw * dt; pitch = clamp(pitch + vPitch * dt, -1.3, 1.3);
+    zoom += (zoomTarget - zoom) * Math.min(1, dt * 10);
+    if (!dragging()) {
+      yaw += vYaw * dt; pitch = clamp(pitch + vPitch * dt, -1.4, 1.4);
       vYaw *= Math.pow(0.04, dt); vPitch *= Math.pow(0.04, dt);
-      if (now - idleAt > 1500) yaw += dt * (reduced ? 0.02 : 0.06);
+      if (now - idleAt > 1500) yaw += dt * (reduced ? 0.02 : 0.06) / zoom;
     }
     cloudT += dt * (speedKey === "pause" ? 0.15 : 1);
 
@@ -107,11 +140,12 @@ export function mountWorld(root) {
       const sun = mulT(R, sunV);
       const aspect = canvas.width / canvas.height;
       const wide = aspect > 1.15;
-      // Planet radius in screen units: 0.526 / zoom (camera at 3.2, focal 1.6).
-      const zoom = 0.526 / (wide ? 0.8 : Math.min(0.62, 0.86 * aspect));
+      // Planet radius in screen units: 0.526 / lens (camera at 3.2, focal 1.6).
+      const lens = 0.526 / ((wide ? 0.62 : Math.min(0.5, 0.72 * aspect)) * zoom);
+      const centre = 1 - Math.min(1, (zoom - 1) / 1.2);
       renderer.draw({
-        vox: T.vox, steps: T.steps, time: (now - t0) / 1000, cloudT, zoom,
-        invRot: R.flat(), sun, offset: wide ? [0.34, 0] : [0, -0.18],
+        vox: T.vox, steps: T.steps, time: (now - t0) / 1000, cloudT, zoom: lens, clouds: q.get("clouds") !== "0",
+        invRot: R.flat(), sun, offset: wide ? [0.34 * centre, 0] : [0, -0.12 * centre],
       });
     }
 

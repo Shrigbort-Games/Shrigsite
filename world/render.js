@@ -18,7 +18,7 @@ export function createRenderer(canvas) {
 
   const U = {};
   for (const n of ["uA0", "uA1", "uB0", "uB1", "uNoise", "uMix", "uN", "uVox", "uMaxR", "uTime", "uCloudT",
-    "uAspect", "uZoom", "uSteps", "uInvRot", "uSun", "uOffset"]) U[n] = gl.getUniformLocation(prog, n);
+    "uAspect", "uZoom", "uSteps", "uClouds", "uInvRot", "uSun", "uOffset"]) U[n] = gl.getUniformLocation(prog, n);
 
   // Textures: units 0..3 are the atlases (A0, B0, A1, B1 by slot), 4 is noise.
   const tex = [0, 1, 2, 3].map(() => makeTex(gl));
@@ -67,6 +67,7 @@ export function createRenderer(canvas) {
     gl.uniform1f(U.uAspect, width / height);
     gl.uniform1f(U.uZoom, view.zoom);
     gl.uniform1i(U.uSteps, view.steps);
+    gl.uniform1f(U.uClouds, view.clouds === false ? 0 : 1);
     gl.uniformMatrix3fv(U.uInvRot, false, view.invRot);
     gl.uniform3fv(U.uSun, view.sun);
     gl.uniform2fv(U.uOffset, view.offset);

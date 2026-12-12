@@ -19,6 +19,7 @@ uniform sampler2D uA0, uA1, uB0, uB1; // previous / current sim atlases
 uniform sampler3D uNoise;
 uniform float uMix, uN, uVox, uMaxR, uTime, uCloudT, uAspect, uZoom;
 uniform int uSteps;
+uniform float uClouds;
 uniform mat3 uInvRot;   // view -> planet
 uniform vec3 uSun;      // planet space
 uniform vec2 uOffset;   // planet centre on screen (NDC)
@@ -95,13 +96,58 @@ float cloudDensity(vec3 d, float lat) {
   float a0 = w * p0 * T * 0.02, a1 = w * p1 * T * 0.02;
   vec3 d0 = vec3(cos(a0) * d.x - sin(a0) * d.z, d.y, sin(a0) * d.x + cos(a0) * d.z);
   vec3 d1 = vec3(cos(a1) * d.x - sin(a1) * d.z, d.y, sin(a1) * d.x + cos(a1) * d.z);
-  float n0 = noise(d0 * 0.32 + vec3(0.0, 0.0, uCloudT * 0.0015)) * 0.6 + noise(d0 * 0.9) * 0.4;
-  float n1 = noise(d1 * 0.32 + vec3(5.2, 1.3, uCloudT * 0.0015)) * 0.6 + noise(d1 * 0.9 + 3.1) * 0.4;
+  float n0 = noise(d0 * 0.42 + vec3(0.0, 0.0, uCloudT * 0.0015));
+  float n1 = noise(d1 * 0.42 + vec3(5.2, 1.3, uCloudT * 0.0015));
   float n = mix(n0, n1, abs(2.0 * p0 - 1.0));
   // Wet belts (equator, mid-latitude storm tracks) are cloudier.
   float belt = 0.55 + 0.35 * exp(-pow(lat / 0.2, 2.0)) + 0.25 * exp(-pow((abs(lat) - 0.95) / 0.2, 2.0))
              - 0.25 * exp(-pow((abs(lat) - 0.45) / 0.12, 2.0));
-  return smoothstep(0.58, 0.72, n * belt + 0.12);
+  return smoothstep(0.57, 0.68, n * belt + 0.14);
+}
+
+// Volumetric cloud blocks: a second, coarser voxel grid in a shell above the
+// land. Thick cloud stacks taller; bases stay flat.
+const float CLOUD_LO = 1.054, CLOUD_HI = 1.068;
+vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
+  vec2 tOut = sphere(ro, rd, CLOUD_HI);
+  if (tOut.x < 0.0) return vec4(0.0);
+  vec2 tIn = sphere(ro, rd, CLOUD_LO);
+  float tStop = min(tLimit, tIn.x > 0.0 ? tIn.x : tOut.y);
+  float cv = uVox * 2.6;
+  float t = tOut.x + 1e-4;
+  vec3 cell = floor((ro + rd * t) / cv);
+  vec3 stp = sign(rd);
+  vec3 tDelta = abs(cv / rd);
+  vec3 tMax = ((cell + max(stp, 0.0)) * cv - ro) / rd;
+  vec3 axis = vec3(0.0);
+  for (int i = 0; i < 48; i++) {
+    if (t > tStop) break;
+    vec3 c = (cell + 0.5) * cv;
+    float r = length(c);
+    if (r > CLOUD_LO && r < CLOUD_HI) {
+      vec3 q = c / r;
+      float dens = cloudDensity(q, asin(clamp(q.y, -1.0, 1.0)));
+      if (dens > 0.0 && r < CLOUD_LO + 0.004 + dens * (CLOUD_HI - CLOUD_LO - 0.004)) {
+        vec3 n = dot(axis, axis) > 0.0 ? -stp * axis : q;
+        float lit = max(dot(n, uSun), 0.0) * 0.55 + max(dot(q, uSun), 0.0) * 0.45;
+        float top = abs(dot(n, q)) > 0.7 ? 1.0 : 0.85;
+        return vec4(vec3(0.75 + 0.6 * lit) * top, t);
+      }
+    }
+    if (tMax.x < tMax.y && tMax.x < tMax.z) { t = tMax.x; tMax.x += tDelta.x; cell.x += stp.x; axis = vec3(1,0,0); }
+    else if (tMax.y < tMax.z)               { t = tMax.y; tMax.y += tDelta.y; cell.y += stp.y; axis = vec3(0,1,0); }
+    else                                    { t = tMax.z; tMax.z += tDelta.z; cell.z += stp.z; axis = vec3(0,0,1); }
+  }
+  return vec4(0.0);
+}
+
+// Monochrome phosphor, in Age of Shrigbort 2's green (#5dffa6, highlights
+// #d6ffdc, black #000801).
+vec3 phosphor(vec3 c) {
+  float L = dot(c, vec3(0.30, 0.55, 0.15));
+  L = pow(clamp(L, 0.0, 1.2), 0.85);
+  vec3 g = vec3(0.0, 0.031, 0.004) + vec3(0.365, 1.0, 0.651) * smoothstep(0.0, 1.0, L * 0.85 + 0.03);
+  return mix(g, vec3(0.839, 1.0, 0.863), smoothstep(0.75, 1.0, L));
 }
 
 void main() {
@@ -112,8 +158,7 @@ void main() {
   vec3 ro = uInvRot * roV, rd = uInvRot * rdV;
 
   vec3 col = vec3(0.0);
-  float cloudR = uMaxR + 0.012;
-  vec2 tOuter = sphere(ro, rd, cloudR + 0.01);
+  vec2 tOuter = sphere(ro, rd, CLOUD_HI + 0.002);
 
   // Atmosphere glow around the limb.
   float b = dot(ro, rd);
@@ -123,7 +168,7 @@ void main() {
   float sunSide = smoothstep(-0.4, 0.6, dot(limbUp, uSun));
   if (dmin > 1.0) col += vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.028) * (0.15 + 0.85 * sunSide) * 0.9;
 
-  if (tOuter.x < 0.0) { outColor = vec4(col, 1.0); return; }
+  if (tOuter.x < 0.0) { outColor = vec4(phosphor(col), 1.0); return; }
 
   vec2 tShell = sphere(ro, rd, uMaxR);
   vec2 tSea = sphere(ro, rd, 1.0);
@@ -183,7 +228,7 @@ void main() {
     base *= 1.0 + jitter;
     float ao = mix(0.55, 1.0, smoothstep(3.0 * uVox, 0.0, hitDepth));
     float side = abs(dot(hitN, up)) > 0.7 ? 1.0 : 0.82;
-    col = base * sunLight(hitN, up) * ao * side;
+    col = base * sunLight(hitN, up) * ao * side * 1.45;
     surfP = hitC;
   } else if (tSea.x > 0.0) {
     vec3 sp = ro + rd * tSea.x;
@@ -193,8 +238,8 @@ void main() {
     vec4 A = simA(atlasUV(q));
     A.r += (noise(q * 0.55) - 0.5) * 0.9 + (noise(q * 1.6) - 0.5) * 0.45;
     float depth = -A.r;
-    vec3 water = mix(vec3(0.17, 0.56, 0.6), vec3(0.06, 0.16, 0.38), smoothstep(0.05, 1.1, depth));
-    water = mix(water, vec3(0.03, 0.07, 0.22), smoothstep(1.5, 4.5, depth));
+    float shallow = smoothstep(0.5, 0.0, depth);
+    vec3 water = mix(vec3(0.05, 0.12, 0.3), vec3(0.15, 0.42, 0.5), shallow);
     float seaIce = smoothstep(0.13, 0.07, A.g);
     float diff = max(dot(up, uSun), 0.0);
     vec3 h = normalize(uSun - rd);
@@ -215,19 +260,12 @@ void main() {
     col = mix(col, vec3(0.35, 0.55, 0.95) * (0.2 + 0.8 * max(dot(up, uSun), 0.0)), limb * 0.45);
   }
 
-  // Blocky cloud layer.
-  vec2 tc = sphere(ro, rd, cloudR);
-  if (tc.x > 0.0) {
-    vec3 cp = ro + rd * tc.x;
-    float cv = uVox * 3.0;
-    vec3 q = normalize((floor(cp / cv) + 0.5) * cv);
-    float lat = asin(clamp(q.y, -1.0, 1.0));
-    float dens = cloudDensity(q, lat);
-    if (dens > 0.0) {
-      float lit = max(dot(q, uSun), 0.0) * 0.85 + 0.15;
-      col = mix(col, vec3(1.0) * lit, dens * 0.82);
-    }
-  }
+  // Volumetric cloud blocks, in front of whatever the ray hit.
+  float tHit = 1e9;
+  if (hit) tHit = length(hitC - ro);
+  else if (tSea.x > 0.0) tHit = tSea.x;
+  vec4 cl = uClouds > 0.5 ? traceClouds(ro, rd, tHit) : vec4(0.0);
+  if (cl.a > 0.0) col = mix(col, cl.rgb, 0.8);
 
-  outColor = vec4(pow(col, vec3(0.92)), 1.0);
+  outColor = vec4(phosphor(col), 1.0);
 }`;

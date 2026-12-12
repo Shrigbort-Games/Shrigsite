@@ -1,12 +1,20 @@
-// Plate tectonics on the cube-sphere. Each plate is a rigid rotation about its
-// own Euler pole. Plates move in whole-cell hops: a plate's accumulator gains
-// its angular speed every step, and when it reaches one cell's angle the whole
-// plate is scattered forward by that angle. Where plates land on each other
-// they collide (mountains, arcs, subduction); where they leave gaps, new ocean
-// floor forms at a ridge.
-import { cellOf, rotate } from "./grid.js";
+// Plate tectonics on the cube-sphere.
+//
+// Each plate is rigid: it carries a reference copy of its crust (taken at the
+// last rebase) and an angle it has turned since, about its own Euler pole.
+// Every step each cell asks "which plate's reference lands here now?" by
+// rotating its position back by that plate's angle. Motion is exact and
+// continuous, so nothing drifts or shears from rounding.
+//   one plate lands   -> that crust
+//   several plates    -> a collision: continent rides over ocean, two
+//                        continents pile up into a range, older ocean sinks
+//   none              -> a gap: new ocean floor at a ridge
+// Every REBASE steps the current state becomes the new reference (sunken
+// crust is dropped, welded continents join one plate) and the angles reset.
+import { cellOf } from "./grid.js";
 
 export const EMPTY = 255;
+export const REBASE = 25;
 
 export function randomAxis(rng) {
   const z = rng() * 2 - 1, t = rng() * Math.PI * 2, r = Math.sqrt(1 - z * z);
@@ -14,91 +22,112 @@ export function randomAxis(rng) {
 }
 
 export function newPlate(rng, cellAngle) {
-  return { axis: randomAxis(rng), speed: (0.12 + rng() * 0.3) * cellAngle, acc: rng() * cellAngle };
+  return { axis: randomAxis(rng), speed: (0.1 + rng() * 0.22) * cellAngle, theta: 0 };
+}
+
+const FIELDS = ["elev", "cont", "age", "ice", "veg"];
+
+export function initPlates(s) {
+  const C = s.g.C;
+  s.ref = { plate: new Uint8Array(C) };
+  for (const f of FIELDS) s.ref[f] = new Float32Array(C);
+  s.src = new Int32Array(C).fill(-1);
+  s.gap = new Uint8Array(C);
+  rebase(s);
+}
+
+export function rebase(s) {
+  const { ref } = s;
+  ref.plate.set(s.plate);
+  for (const f of FIELDS) ref[f].set(s[f]);
+  for (const p of s.plates) if (p) p.theta = 0;
+  for (let i = 0; i < s.g.C; i++) s.src[i] = i;
+  s.gap.fill(0);
+}
+
+// Rotation matrix about unit axis k by angle t (row-major).
+function rotm(k, t) {
+  const c = Math.cos(t), sn = Math.sin(t), C1 = 1 - c, [x, y, z] = k;
+  return [
+    c + x * x * C1, x * y * C1 - z * sn, x * z * C1 + y * sn,
+    y * x * C1 + z * sn, c + y * y * C1, y * z * C1 - x * sn,
+    z * x * C1 - y * sn, z * y * C1 + x * sn, c + z * z * C1,
+  ];
 }
 
 export function stepPlates(s) {
-  const { g, plates } = s;
-  const cellAngle = s.cellAngle;
-  const moving = new Uint8Array(256);
-  let any = false;
-  for (let k = 0; k < plates.length; k++) {
-    const p = plates[k];
-    p.acc += p.speed;
-    if (p.acc >= cellAngle) { p.acc -= cellAngle; moving[k] = 1; any = true; }
-  }
-  if (!any) return;
-
+  const { g, plates, ref, src, gap } = s;
   const { C, pos, nbr } = g;
   const { plate, elev, cont, age, ice, veg } = s;
-  const nP = s.tmpPlate, nE = s.tmpA, nC = s.tmpB, nA = s.tmpC, nI = s.tmpD, nV = s.tmpE;
-  nP.set(plate); nE.set(elev); nC.set(cont); nA.set(age); nI.set(ice); nV.set(veg);
-  for (let i = 0; i < C; i++) if (moving[plate[i]]) nP[i] = EMPTY;
+  for (const p of plates) if (p) p.theta += p.speed;
+  const back = plates.map((p) => (p ? rotm(p.axis, -p.theta) : null));
 
-  const v = [0, 0, 0], o = [0, 0, 0];
-  const write = (j, i) => {
-    nP[j] = plate[i]; nE[j] = elev[i]; nC[j] = cont[i]; nA[j] = age[i]; nI[j] = ice[i]; nV[j] = veg[i];
-  };
+  const last = s.tmpPlate;
+  last.set(plate);
+  const cand = [0, 0, 0, 0, 0];
   for (let i = 0; i < C; i++) {
-    const k = plate[i];
-    if (!moving[k]) continue;
-    v[0] = pos[i * 3]; v[1] = pos[i * 3 + 1]; v[2] = pos[i * 3 + 2];
-    rotate(v, plates[k].axis, cellAngle, o);
-    const j = cellOf(g, o[0], o[1], o[2]);
-    if (nP[j] === EMPTY) { write(j, i); continue; }
-    if (nP[j] === k) { if (cont[i] > nC[j]) write(j, i); continue; }
-    // Collision between plates.
-    const aC = nC[j] > 0.5, bC = cont[i] > 0.5;
-    if (aC && bC) {
-      // Continent meets continent: crust piles up into a range.
-      nE[j] = Math.max(nE[j], elev[i]) + 0.22 + 0.12 * s.rng();
-      nV[j] *= 0.7;
-    } else if (aC && !bC) {
-      nE[j] += 0.06; // ocean dives under: volcanic arc on the continent
-    } else if (!aC && bC) {
-      write(j, i); nE[j] += 0.06;
-    } else {
-      // Ocean meets ocean: the older, denser slab sinks; island arc on the other.
-      if (age[i] < nA[j]) write(j, i);
-      nE[j] += 0.12;
-    }
-  }
-
-  // Gaps: interior rounding holes are filled from neighbours; real gaps open
-  // a mid-ocean ridge on the plate that left.
-  for (let i = 0; i < C; i++) {
-    if (nP[i] !== EMPTY) continue;
-    // A gap is a rift only where it touches another plate; otherwise it is a
-    // rounding hole inside the plate that just moved.
-    const own = plate[i];
-    let rift = false, e = 0, c = 0, ag = 0, ic = 0, vg = 0, n = 0;
+    // Candidate plates: this cell's and its neighbours' from last step.
+    let nc = 0;
+    cand[nc++] = last[i];
     for (let a = 0; a < 4; a++) {
-      const j = nbr[i * 4 + a];
-      const pj = nP[j];
-      if (pj === EMPTY) continue;
-      if (pj !== own) { rift = true; break; }
-      e += nE[j]; c += nC[j]; ag += nA[j]; ic += nI[j]; vg += nV[j]; n++;
+      const k = last[nbr[i * 4 + a]];
+      let seen = false;
+      for (let m = 0; m < nc; m++) if (cand[m] === k) { seen = true; break; }
+      if (!seen) cand[nc++] = k;
     }
-    nP[i] = own;
-    if (rift) {
-      // Continents mostly stretch (a sunken rift valley) before they tear
-      // open into a new ocean.
-      let cn = 0, ce = 0;
-      for (let a = 0; a < 4; a++) { const j = nbr[i * 4 + a]; if (nP[j] !== EMPTY && nC[j] > 0.5) { cn++; ce += nE[j]; } }
-      if (cont[i] > 0.5 && cn >= 2 && s.rng() < 0.9) { nE[i] = ce / cn - 0.25; nC[i] = 1; nA[i] = 0; nI[i] = 0; nV[i] = veg[i] * 0.5; }
-      else { nE[i] = -1.6; nC[i] = 0; nA[i] = 0; nI[i] = 0; nV[i] = 0; }
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    let win = -1, winK = EMPTY, hits = 0, contHits = 0, oceanHits = 0;
+    for (let m = 0; m < nc; m++) {
+      const k = cand[m], R = back[k];
+      if (!R) continue;
+      const j = cellOf(g, R[0] * x + R[1] * y + R[2] * z, R[3] * x + R[4] * y + R[5] * z, R[6] * x + R[7] * y + R[8] * z);
+      if (ref.plate[j] !== k) continue;
+      hits++;
+      const jc = ref.cont[j] > 0.5;
+      if (jc) contHits++; else oceanHits++;
+      if (win < 0) { win = j; winK = k; continue; }
+      // Collision: continent beats ocean; between equals, the incumbent stays
+      // (or, for ocean, the younger and lighter slab stays on top).
+      const wc = ref.cont[win] > 0.5;
+      if ((jc && !wc) || (jc === wc && !jc && ref.age[j] < ref.age[win])) { win = j; winK = k; }
     }
-    else if (n) { nE[i] = e / n; nC[i] = c / n > 0.5 ? 1 : 0; nA[i] = ag / n; nI[i] = ic / n; nV[i] = vg / n; }
-    else { nE[i] = elev[i]; nC[i] = cont[i]; nA[i] = age[i]; nI[i] = ice[i]; nV[i] = veg[i]; }
+    if (win >= 0) {
+      const fresh = src[i] !== win || gap[i];
+      src[i] = win; gap[i] = 0; plate[i] = winK;
+      if (fresh) {
+        elev[i] = ref.elev[win]; cont[i] = ref.cont[win]; age[i] = ref.age[win];
+        ice[i] = ref.ice[win]; veg[i] = ref.veg[win];
+      }
+      if (hits > 1) {
+        if (contHits > 1) elev[i] += 0.09;           // continents collide: mountains
+        else if (contHits === 1) elev[i] += 0.03;    // ocean dives under: volcanic arc
+        else elev[i] += 0.012;                       // ocean-ocean: island arc
+      }
+    } else if (!gap[i]) {
+      // Nothing here any more: a ridge opens and new sea floor forms.
+      gap[i] = 1; src[i] = -1;
+      elev[i] = -1.6; cont[i] = 0; age[i] = 0; ice[i] = 0; veg[i] = 0;
+    }
   }
+}
 
-  plate.set(nP); elev.set(nE); cont.set(nC); age.set(nA); ice.set(nI); veg.set(nV);
+// After the surface has eroded, frozen and grown, carry the changes back
+// onto the crust that is here, so they travel with it.
+export function writeBack(s) {
+  const { ref, src } = s;
+  for (let i = 0; i < s.g.C; i++) {
+    const j = src[i];
+    if (j < 0) continue;
+    ref.elev[j] = s.elev[i]; ref.cont[j] = s.cont[i]; ref.age[j] = s.age[i];
+    ref.ice[j] = s.ice[i]; ref.veg[j] = s.veg[i];
+  }
 }
 
 // Every few hundred steps the plates reorganise: a big plate rifts in two
 // (continents break up), tiny plates are absorbed, and poles wander.
 export function reorganise(s) {
   const { g, plates, plate, rng } = s;
+  suture(s);
   const counts = new Int32Array(plates.length);
   for (let i = 0; i < g.C; i++) counts[plate[i]]++;
 
@@ -143,16 +172,14 @@ export function reorganise(s) {
       // away from the cut (axis = ±centre × normal).
       const ax = norm([c[1] * nrm[2] - c[2] * nrm[1], c[2] * nrm[0] - c[0] * nrm[2], c[0] * nrm[1] - c[1] * nrm[0]]);
       const sp = (0.2 + rng() * 0.2) * s.cellAngle;
-      plates[id] = { axis: ax.map((x) => -x), speed: sp, acc: 0 };
-      plates[big] = { axis: ax, speed: sp * (0.5 + rng() * 0.5), acc: 0 };
+      plates[id] = { axis: ax.map((x) => -x), speed: sp, theta: 0 };
+      plates[big] = { axis: ax, speed: sp * (0.5 + rng() * 0.5), theta: 0 };
     }
   }
 
-  // Wander a couple of poles so drift directions change over the ages.
-  for (let n = 0; n < 2; n++) {
-    const k = Math.floor(rng() * plates.length);
-    if (plates[k]) plates[k].axis = norm(plates[k].axis.map((x) => x + (rng() - 0.5) * 0.8));
-  }
+  // A couple of plates change heading, so drift directions shift over the ages.
+  aimPoles(s, [Math.floor(rng() * plates.length), Math.floor(rng() * plates.length)]);
+  rebase(s);
 }
 
 function relabel(s, from, to, counts) {
@@ -163,4 +190,93 @@ function relabel(s, from, to, counts) {
 function norm(v) {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
   return [v[0] / l, v[1] / l, v[2] / l];
+}
+
+// Grow P plates from random seeds by cheapest path, where stepping through
+// continental crust costs far more than through ocean floor.
+export function growPlates(s, P, rng) {
+  const { g, plate, cont } = s;
+  const C = g.C;
+  const cost = new Float32Array(C).fill(Infinity);
+  plate.fill(EMPTY);
+  const heap = [];
+  const push = (c, i, k) => {
+    heap.push([c, i, k]);
+    let n = heap.length - 1;
+    while (n > 0) { const p = (n - 1) >> 1; if (heap[p][0] <= heap[n][0]) break; [heap[p], heap[n]] = [heap[n], heap[p]]; n = p; }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let n = 0;
+      for (;;) {
+        const l = 2 * n + 1, r = l + 1;
+        let m = n;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === n) break;
+        [heap[m], heap[n]] = [heap[n], heap[m]]; n = m;
+      }
+    }
+    return top;
+  };
+  for (let k = 0; k < P; k++) { const i = Math.floor(rng() * C); push(0, i, k); }
+  while (heap.length) {
+    const [c, i, k] = pop();
+    if (plate[i] !== EMPTY) continue;
+    plate[i] = k;
+    for (let a = 0; a < 4; a++) {
+      const j = g.nbr[i * 4 + a];
+      if (plate[j] !== EMPTY) continue;
+      const nc = c + 1 + (cont[j] > 0.5 ? 8 : 0) + rng() * 0.8;
+      if (nc < cost[j]) { cost[j] = nc; push(nc, j, k); }
+    }
+  }
+}
+
+// Each connected landmass goes wholly to the plate most of it rides on: a
+// continent never shears in two, and continents that collide weld together.
+export function suture(s) {
+  const { g, plate, cont } = s;
+  const C = g.C;
+  const seen = new Uint8Array(C);
+  const stack = [], members = [];
+  for (let i0 = 0; i0 < C; i0++) {
+    if (seen[i0] || cont[i0] <= 0.5) continue;
+    stack.push(i0); seen[i0] = 1; members.length = 0;
+    const votes = new Map();
+    while (stack.length) {
+      const i = stack.pop();
+      members.push(i);
+      votes.set(plate[i], (votes.get(plate[i]) || 0) + 1);
+      for (let a = 0; a < 4; a++) {
+        const j = g.nbr[i * 4 + a];
+        if (!seen[j] && cont[j] > 0.5) { seen[j] = 1; stack.push(j); }
+      }
+    }
+    let best = plate[i0], bv = -1;
+    for (const [k, v] of votes) if (v > bv) { bv = v; best = k; }
+    for (const i of members) plate[i] = best;
+  }
+}
+
+// Point each plate's Euler pole 90° away from the plate's centre, so the
+// plate glides across the globe instead of spinning in place about a pole
+// inside itself (which tears rings and shear lines into the crust).
+export function aimPoles(s, only = null) {
+  const { g, plate, plates, rng } = s;
+  const cen = plates.map(() => [0, 0, 0]);
+  for (let i = 0; i < g.C; i++) {
+    const c = cen[plate[i]];
+    if (!c) continue;
+    c[0] += g.pos[i * 3]; c[1] += g.pos[i * 3 + 1]; c[2] += g.pos[i * 3 + 2];
+  }
+  for (let k = 0; k < plates.length; k++) {
+    if (!plates[k] || (only && !only.includes(k))) continue;
+    const c = norm(cen[k]);
+    const r = randomAxis(rng);
+    const ax = norm([c[1] * r[2] - c[2] * r[1], c[2] * r[0] - c[0] * r[2], c[0] * r[1] - c[1] * r[0]]);
+    plates[k].axis = ax;
+  }
 }

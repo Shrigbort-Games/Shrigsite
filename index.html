@@ -32,7 +32,7 @@
     .wrap { width: min(760px, 100% - 40px); margin-inline: auto; }
 
     .hero { position: relative; height: min(100svh, 980px); min-height: 520px; border-bottom: 1px solid var(--line); overflow: hidden; }
-    .hero canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; cursor: grab; opacity: 0; transition: opacity 1.2s; }
+    .hero canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; opacity: 0; transition: opacity 1.2s; }
     .hero canvas:active { cursor: grabbing; }
     .hero.world-ready canvas { opacity: 1; }
     .world-poster { display: none !important; }
@@ -49,7 +49,7 @@
     .speeds button[aria-pressed="true"] { color: #000; background: var(--text); }
     .speeds button:focus-visible { outline: 1px solid var(--text); outline-offset: -3px; }
     .world-debug { position: absolute; top: 8px; right: 8px; margin: 0; font-size: 12px; color: #7f7; background: rgba(0,0,0,.6); padding: 6px 8px; }
-    @media (max-width: 700px) { .hero-text { padding-top: 9vh; } }
+    @media (max-width: 700px) { .hero-text { padding-top: 9vh; } .hero { height: 84svh; } }
     .mark { margin: 0; font-weight: normal; font-size: clamp(28px, 6vw, 52px); letter-spacing: 0.18em; text-transform: uppercase; line-height: 1.1; }
     .about { margin: 20px 0 0; color: var(--muted); max-width: 520px; }
 
