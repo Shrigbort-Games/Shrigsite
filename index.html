@@ -242,6 +242,19 @@
     .bar-right { border-top: 0; }
     .bar-right > *, .bar-right .speeds > * { flex: 1 1 0; width: auto; min-width: 0; }
     .bar-right .speeds { flex: 2 1 0; }
+    /* The launch key: the big red one, a full-width row of its own over
+       the other keys so they keep their room. */
+    .bar-right { flex-wrap: wrap; }
+    .bar-right .key.strike { flex: 1 0 100%; flex-direction: row; gap: 12px; height: 40px; border-left: 0; border-bottom: 1px solid var(--vline);
+      color: #ff4f3a; text-shadow: 0 0 8px rgba(255, 79, 58, .6); }
+    .bar-right .key.strike svg { height: 16px; }
+    .bar-right .key.strike .cap { font-size: 9px; letter-spacing: .2em; }
+    .bar-right .key.strike + .key { border-left: 0; }
+    .bar-right .key.strike svg { filter: drop-shadow(0 0 5px rgba(255, 79, 58, .7)); }
+    .bar-right .key.strike:hover { background: rgba(255, 79, 58, .16); color: #ffb3a8; }
+    .bar-right .key.strike:disabled { cursor: default; color: #ffd23f; background: transparent; animation: strike-blink 0.8s steps(1) infinite; }
+    @keyframes strike-blink { 50% { opacity: .45; } }
+    @media (prefers-reduced-motion: reduce) { .bar-right .key.strike:disabled { animation: none; } }
 
     /* Wide screens: the title and readout anchor at the left, just inside
        the side instruments, instead of floating in a narrow centred column. */
@@ -270,6 +283,7 @@
       <div class="readout" data-world-readout aria-hidden="true"><span class="r c1"><b>AGE</b><span><em class="nil">88888</em> MYR</span></span><span class="r c2"><b>SEA</b><span><em class="nil">+8888</em> M </span><i class="on"></i><i class="off">▮▮▮▮▮▮▮▮▮▮</i></span><span class="r c3"><b>LAND</b><span><em class="nil">88.8</em> % </span><i class="on"></i><i class="off">▮▮▮▮▮▮▮▮▮▮</i></span><span class="r c4"><b>ICE</b><span><em class="nil">88.8</em> % </span><i class="on"></i><i class="off">▮▮▮▮▮▮▮▮▮▮</i></span><span class="r c5"><b>PLATES</b><span><em class="nil">88</em></span></span><span class="r c6"><b>RIFT</b><span>T-<em class="nil">8888</em> MYR</span></span></div>
       <span class="clock" data-world-clock aria-live="off">—</span>
       <span class="bar-right">
+      <button type="button" class="key icon strike" data-world-strike aria-label="Launch a missile at the planet" title="Launch a missile: it blows a crater to the core, then the crew rebuilds it"><svg viewBox="0 0 11 7" style="width:22px" aria-hidden="true"><path d="M0 0h2v1h-2zM0 1h3v1h-3zM2 2h7v1h-7zM0 3h1v1h-1zM2 3h9v1h-9zM2 4h7v1h-7zM0 5h3v1h-3zM0 6h2v1h-2z"/></svg><span class="cap">LAUNCH</span></button>
       <button type="button" class="key icon" data-world-plates aria-pressed="false" aria-label="Plates" title="Plate tectonics heat map"><svg viewBox="0 0 8 8" style="width:16px" aria-hidden="true"><path d="M2 0h4v1h-4zM1 1h6v1h-6zM0 2h8v1h-8zM0 3h2v1h-2zM4 3h4v1h-4zM2 4h2v1h-2zM6 4h2v1h-2zM0 5h6v1h-6zM1 6h6v1h-6zM2 7h4v1h-4z"/></svg><span class="cap">PLATES</span></button>
       <button type="button" class="key icon recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre"><svg viewBox="0 0 9 6" style="width:18px" aria-hidden="true"><path d="M2 0h3v1h-3zM0 1h9v1h-9zM0 2h3v1h-3zM6 2h3v1h-3zM0 3h2v1h-2zM4 3h1v1h-1zM7 3h2v1h-2zM0 4h3v1h-3zM6 4h3v1h-3zM0 5h9v1h-9z"/></svg><span class="cap">CENTRE</span></button>
       <span class="speeds" role="group" aria-label="Timescale">

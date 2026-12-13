@@ -15,6 +15,25 @@ function buffers() {
   return pool.pop() || [new Float32Array(n), new Float32Array(n), new Float32Array(n), new Float32Array(n)];
 }
 
+// The 95th-percentile land height above the sea, so the map's colour bands
+// can spread over the land as it is now (ranges grow taller as the world
+// ages, and a fixed scale ended up all red).
+const HBINS = 256, HMAX = 12;
+const hist = new Uint32Array(HBINS);
+function landTop() {
+  hist.fill(0);
+  let n = 0;
+  for (let i = 0; i < s.g.C; i++) {
+    const h = s.elev[i] - s.sea;
+    if (h <= 0) continue;
+    hist[Math.min(HBINS - 1, (h / HMAX * HBINS) | 0)]++; n++;
+  }
+  if (!n) return 0;
+  let k = Math.ceil(n * 0.95), b = 0;
+  for (; b < HBINS; b++) if ((k -= hist[b]) <= 0) break;
+  return (b + 1) / HBINS * HMAX;
+}
+
 function post() {
   if (!pool.length && lastPost) return; // renderer hasn't returned buffers yet
   const [a, b, c, d] = buffers();
@@ -22,7 +41,7 @@ function post() {
   postMessage({
     type: "frame", a, b, c, d, N: s.g.N, step: s.step, years: s.step * YEARS_PER_STEP,
     sea: s.sea, iceFrac: s.iceFrac, seaIceFrac: s.seaIceFrac, landFrac: s.landFrac, rate,
-    plates: s.plates.filter(Boolean).length, riftAt: s.riftAt ?? null,
+    plates: s.plates.filter(Boolean).length, riftAt: s.riftAt ?? null, landTop: landTop(),
   }, [a.buffer, b.buffer, c.buffer, d.buffer]);
   lastPost = performance.now();
   dirty = false;

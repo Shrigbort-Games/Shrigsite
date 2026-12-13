@@ -16,7 +16,8 @@ export function createRenderer(canvas) {
 
   const U = {};
   for (const n of ["uA0", "uA1", "uB0", "uB1", "uC0", "uC1", "uNoise", "uMix", "uN", "uVox", "uMaxR", "uTime",
-    "uAspect", "uZoom", "uSteps", "uInvRot", "uSun", "uOffset", "uD0", "uD1", "uPlates", "uMono"]) U[n] = gl.getUniformLocation(prog, n);
+    "uAspect", "uZoom", "uSteps", "uInvRot", "uSun", "uOffset", "uD0", "uD1", "uPlates", "uMono", "uLandTop",
+    "uCrater", "uBuild", "uRim", "uMisA", "uMisB", "uBlast", "uWk", "uPix"]) U[n] = gl.getUniformLocation(prog, n);
 
   // Textures: units 0..3 are the atlases (A0, B0, A1, B1 by slot), 4 is noise,
   // 5..6 crust coords, 7..8 the plate view.
@@ -67,6 +68,7 @@ export function createRenderer(canvas) {
     gl.uniform1i(U.uD0, 7); gl.uniform1i(U.uD1, 8);
     gl.uniform1f(U.uPlates, view.plates ? 1 : 0);
     gl.uniform1f(U.uMono, view.mono ?? 0.32);
+    gl.uniform1f(U.uLandTop, view.landTop ?? 4.4);
     gl.uniform1f(U.uMix, mixT);
     gl.uniform1f(U.uN, N);
     gl.uniform1f(U.uVox, view.vox);
@@ -78,6 +80,13 @@ export function createRenderer(canvas) {
     gl.uniformMatrix3fv(U.uInvRot, false, view.invRot);
     gl.uniform3fv(U.uSun, view.sun);
     gl.uniform2fv(U.uOffset, view.offset);
+    gl.uniform1f(U.uPix, 2 / height);
+    const k = view.strike;
+    if (k) {
+      gl.uniform4fv(U.uCrater, k.crater); gl.uniform4fv(U.uBuild, k.build); gl.uniform4fv(U.uRim, k.rim);
+      gl.uniform4fv(U.uMisA, k.misA); gl.uniform3fv(U.uMisB, k.misB); gl.uniform4fv(U.uBlast, k.blast);
+      gl.uniform4fv(U.uWk, k.wk);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

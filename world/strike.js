@@ -1,0 +1,193 @@
+// Missile strikes: each missile flies straight away from the viewer into a
+// random spot on the face of the planet and blows out a ragged crater. Fire
+// as fast as you like: several missiles can be in the air and several
+// craters open at once. A missile that lands in an open crater digs it
+// deeper and wider; enough of them break through to the core. After each
+// hit a crew of tiny workers climbs out of the ground, raises a wireframe
+// scaffold in the hole from the bottom up, then refills it with blocks from
+// the bottom up until the planet has its old shape back.
+//
+// Everything here is the timeline and the geometry; the shader draws it from
+// the uniforms that frame() returns. All positions are in planet space
+// (unit sphere = sea level), so craters turn with the planet.
+
+export const NC = 6;                   // craters open at once (shaders.js NC)
+export const NM = 8;                   // missiles in the air at once (shaders.js NM)
+const PER = 12;                        // workers per crater
+export const NW = NC * PER;            // shaders.js NW
+export const CORE_R = 0.34;            // shaders.js CORE_R
+const DEPTH_PER = 0.15;                // how deep one missile digs (planet radius = 1)
+const MAX_DEPTH = 0.8;                 // past the core's top (1 - 0.34)
+const FLIGHT = 1.1;                    // seconds from launch to impact
+const DIG = 0.45;                      // seconds the blast takes to open the crater
+const AIM = 0.6;                       // radians off the planet's face a missile may land
+
+const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const sc = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const nrm = (a) => sc(a, 1 / (Math.hypot(...a) || 1));
+const mulR = (R, v) => R.map((row) => dot(row, v));            // planet -> view
+const mulT = (R, v) => [0, 1, 2].map((c) => R[0][c] * v[0] + R[1][c] * v[1] + R[2][c] * v[2]); // view -> planet
+const frame3 = (P) => { const T1 = nrm(cross(P, Math.abs(P[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])); return [T1, cross(P, T1)]; };
+const dirAt = (P, T1, T2, ang, phi) => nrm(add(sc(P, Math.cos(ang)), sc(add(sc(T1, Math.cos(phi)), sc(T2, Math.sin(phi))), Math.sin(ang))));
+
+// A crater is a ragged paraboloid bowl round its impact axis, wider the
+// deeper it goes (shaders.js craterW / biteEdge).
+const craterW = (depth) => 0.16 + 0.16 * smooth(depth / 0.7);
+// Rough half-angle of the hole on the sphere of radius f.
+function capAngle(f, depth) {
+  const bottom = 1 - depth;
+  const rad = craterW(depth) * Math.sqrt(Math.max(0, Math.min(1, (f - bottom) / depth)));
+  return Math.asin(Math.min(1, rad / f));
+}
+
+// The timeline after each impact, stretched for deeper holes (seconds).
+function timeline(depth) {
+  const scaf = 3.5 + 10 * depth, fill = 3 + 9 * depth;
+  const OUT = 1.4, SCAF_A = 2.0, SCAF_B = SCAF_A + scaf, FILL_A = SCAF_B + 0.6, FILL_B = FILL_A + fill;
+  return { OUT, SCAF_A, SCAF_B, FILL_A, FILL_B, HOME: FILL_B + 0.3, END: FILL_B + 2.1 };
+}
+
+export function createStrike() {
+  const craters = new Array(NC).fill(null);
+  const missiles = [];
+  const out = {
+    crA: new Float32Array(NC * 4), crB: new Float32Array(NC * 4), crC: new Float32Array(NC * 4), crD: new Float32Array(NC),
+    misA: new Float32Array(NM * 4), misB: new Float32Array(NM * 4), wk: new Float32Array(NW * 4),
+    shake: [0, 0], clock: 0,
+  };
+
+  const canLaunch = () => missiles.length < NM;
+
+  // R: planet -> view rows. Aims at a random spot on the face turned to us.
+  function launch(R) {
+    if (!canLaunch()) return false;
+    const face = mulT(R, [0, 0, 1]);
+    const [t1, t2] = frame3(face);
+    const ang = Math.acos(lerp(1, Math.cos(AIM), Math.random())); // even over the cap
+    missiles.push({ t: 0, P: dirAt(face, t1, t2, ang, Math.random() * Math.PI * 2) });
+    return true;
+  }
+
+  // How much of a crater is still open (its refill may be part way up).
+  const openDepth = (c) => c.a < c.tl.FILL_A ? c.depth : Math.max(0, Math.min(c.depth, 1 - c.fillF));
+
+  function impact(P) {
+    // Into an open crater: dig it deeper. Otherwise a fresh one, in a free
+    // slot or in place of the one nearest done.
+    let c = craters.find((k) => k && Math.acos(Math.min(1, dot(k.P, P))) < Math.asin(craterW(k.depth)) * 0.85);
+    if (c) {
+      c.fromDepth = openDepth(c);
+      c.depth = Math.min(MAX_DEPTH, c.fromDepth + DEPTH_PER);
+      c.P = nrm(add(sc(c.P, 0.75), sc(P, 0.25)));
+    } else {
+      let slot = craters.indexOf(null);
+      if (slot < 0) slot = craters.reduce((b, k, i) => (k.a / k.tl.END > craters[b].a / craters[b].tl.END ? i : b), 0);
+      const [T1] = frame3(P);
+      c = craters[slot] = {
+        P, fromDepth: 0, depth: DEPTH_PER, fillF: 0, workers: [],
+        // Shape: squashed along a random axis (an oval crater), and a seed
+        // for its ragged outline and uneven floor.
+        squash: sc(dirAt(P, T1, cross(P, T1), Math.PI / 2, Math.random() * Math.PI), 0.55 + Math.random() * 0.4),
+        seed: Math.random() * 50,
+      };
+      for (let i = 0; i < PER; i++) c.workers.push({ pos: null, tgt: null, next: 0, speed: 3 + Math.random() * 3, delay: Math.random() * 0.8 });
+    }
+    c.a = 0;
+    c.tl = timeline(c.depth);
+    const [T1, T2] = frame3(c.P);
+    c.T1 = T1; c.T2 = T2;
+    const rimA = Math.asin(craterW(c.depth));
+    c.workers.forEach((w, i) => {
+      w.home = sc(dirAt(c.P, T1, T2, rimA * 1.15 + Math.random() * 0.05, (i / PER) * Math.PI * 2 + Math.random() * 0.3), 1.012);
+      if (!w.pos) w.pos = sc(w.home, 0.985);
+      w.tgt = w.home; w.next = 0;
+    });
+  }
+
+  // A random spot inside crater c on the shell of radius f.
+  function spotIn(c, f) {
+    const amax = capAngle(f, c.depth) * 0.6;
+    const ang = Math.acos(lerp(1, Math.cos(amax), Math.random()));
+    return sc(dirAt(c.P, c.T1, c.T2, ang, Math.random() * Math.PI * 2), f);
+  }
+
+  // Advance by dt seconds (0 while paused) and return the shader uniforms.
+  function frame(dt, R) {
+    out.clock += dt;
+
+    // Missiles: straight lines from just in front of the camera to their
+    // targets, along our line of sight, so they drop away from us.
+    out.misA.fill(0);
+    for (let i = missiles.length - 1; i >= 0; i--) {
+      const m = missiles[i];
+      m.t += dt;
+      if (m.t >= FLIGHT) { missiles.splice(i, 1); impact(m.P); }
+    }
+    missiles.forEach((m, i) => {
+      const cam = [0, 0, 3.2];
+      const tgt = mulR(R, m.P);
+      const start = add(cam, add(sc(nrm(sub(tgt, cam)), 0.35), [0, -0.012, 0]));
+      const at = (e) => add(start, sc(sub(tgt, start), e));
+      const e = Math.min(1, Math.pow(m.t / FLIGHT, 1.6)); // speeding up
+      out.misA.set([...mulT(R, at(e)), 1], i * 4);
+      out.misB.set([...mulT(R, at(Math.max(0, e - 0.12))), 0], i * 4);
+    });
+
+    let shake = 0;
+    for (let i = 0; i < NC; i++) {
+      const c = craters[i];
+      if (!c) { out.crA.fill(0, i * 4, i * 4 + 4); out.crD[i] = -1; out.wk.fill(0, i * PER * 4, (i + 1) * PER * 4); continue; }
+      c.a += dt;
+      const { a, P, tl, depth } = c;
+      shake += Math.exp(-a * 6);
+      const bottom = 1 - depth;
+      const dug = lerp(c.fromDepth, depth, 1 - Math.pow(1 - Math.min(1, a / DIG), 3));
+      // Both rise from the floor: the scaffold first, then the fill.
+      const scafF = a < tl.SCAF_A ? 0 : lerp(bottom - 0.05, 1.03, smooth((a - tl.SCAF_A) / (tl.SCAF_B - tl.SCAF_A)));
+      c.fillF = a < tl.FILL_A ? 0 : lerp(bottom - 0.06, 1.12, smooth((a - tl.FILL_A) / (tl.FILL_B - tl.FILL_A)));
+      const scafAlpha = a < tl.SCAF_A ? 0 : 1 - smooth((a - tl.FILL_B) / 1.0);
+      // Raised, scorched rim: fades as the fill reaches the surface.
+      const fl = tl.FILL_B - tl.FILL_A;
+      const rim = smooth(a / 0.2) * (1 - smooth((a - (tl.FILL_A + fl * 0.6)) / (fl * 0.4)));
+      out.crA.set([...P, a > tl.FILL_B + 0.3 ? 0 : Math.max(dug, 1e-3)], i * 4);
+      out.crB.set([...c.squash, c.seed], i * 4);
+      out.crC.set([scafF, c.fillF, scafAlpha, rim], i * 4);
+      out.crD[i] = a < 3 ? a : -1;
+
+      // Workers.
+      c.workers.forEach((w, j) => {
+        let alpha = 0;
+        if (a > tl.OUT + w.delay && a < tl.END) {
+          alpha = smooth((a - tl.OUT - w.delay) / 0.5) * (1 - smooth((a - tl.END + 0.8) / 0.8));
+          let tgt = w.home;
+          const going = a > tl.HOME + w.delay * 0.5;
+          if (!going && a > tl.SCAF_A + w.delay) {
+            // Hop from strut to strut along the work front.
+            const f = Math.min(Math.max(a < tl.FILL_A ? scafF : c.fillF, bottom + 0.02) + 0.006, 1.01);
+            if (a > w.next || Math.abs(Math.hypot(...w.tgt) - f) > 0.03) {
+              w.tgt = spotIn(c, f);
+              w.next = a + 0.4 + Math.random() * 0.9;
+            }
+            tgt = w.tgt;
+          } else if (going && a > tl.END - 0.9) {
+            tgt = sc(w.home, 0.985); // back into the ground
+          }
+          w.pos = add(w.pos, sc(sub(tgt, w.pos), 1 - Math.exp(-dt * w.speed)));
+        }
+        out.wk.set([...w.pos, alpha], (i * PER + j) * 4);
+      });
+
+      if (a >= tl.END) craters[i] = null;
+    }
+    const k = 0.007 * Math.min(1.5, shake);
+    out.shake = [(Math.random() - 0.5) * k, (Math.random() - 0.5) * k];
+    return out;
+  }
+
+  return { launch, frame, canLaunch, inFlight: () => missiles.length, active: () => missiles.length > 0 || craters.some(Boolean) };
+}

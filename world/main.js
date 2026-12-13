@@ -1,7 +1,9 @@
 // Living world hero: wires the sim worker, the renderer, drag-to-rotate and
 // the timescale control. Mount: <div data-world> with a <canvas> inside, and
-// optional [data-world-speed] buttons and [data-world-clock] readout.
+// optional [data-world-speed] buttons and [data-world-clock] readout, and a
+// [data-world-strike] key that fires a missile (strike.js).
 import { createRenderer } from "./render.js";
+import { createStrike } from "./strike.js";
 
 const SPEEDS = { pause: 0, "1": 0.5, "4": 2, "16": 8 }; // sim steps per second (1 step = 1 Myr); labels are relative
 const TIERS = [
@@ -34,12 +36,16 @@ export function mountWorld(root) {
   const worker = new Worker(new URL("./sim.worker.js", import.meta.url), { type: "module" });
   const N = coarse ? 64 : 80;
   worker.postMessage({ type: "init", seed: q.has("seed") ? +q.get("seed") : (Math.random() * 2 ** 31) | 0, N, stepsPerSec: SPEEDS[speedKey] });
-  let stats = null, visible = true, revealAt = 0;
+  let stats = null, visible = true, revealAt = 0, landTop = 0;
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.type !== "frame") return;
     renderer.upload(m);
     stats = m;
+    // Ease the colour scale toward the land's current height range, never
+    // so short that lowland noise fills the whole spectrum.
+    const top = Math.max(2.2, m.landTop ?? 4.4);
+    landTop = landTop ? landTop + (top - landTop) * 0.15 : top;
     if (readout) readout.innerHTML = readoutHTML(m);
     worker.postMessage({ type: "return", a: m.a, b: m.b, c: m.c, d: m.d }, [m.a.buffer, m.b.buffer, m.c.buffer, m.d.buffer]);
     if (!revealAt) revealAt = performance.now();
@@ -94,6 +100,20 @@ export function mountWorld(root) {
     plates = !plates;
     platesBtn.setAttribute("aria-pressed", String(plates));
     worker.postMessage({ type: "view", plates });
+  });
+
+  // Missile strike: launches from the middle of the screen; the crater
+  // heals itself (strike.js). One at a time.
+  const strike = createStrike();
+  const strikeBtn = root.querySelector("[data-world-strike]");
+  const strikeCap = strikeBtn?.querySelector(".cap");
+  let lastView = null, strikePhase = null;
+  strikeBtn?.addEventListener("click", () => {
+    if (!lastView || !renderer.ready()) return;
+    if (strike.launch(lastView.rot)) {
+      spin = [0, 0, 0]; homing = null;
+      if (speedKey === "pause") setSpeed(resumeKey); // a strike needs the clock running
+    }
   });
 
   // How far the planet is washed toward the aquamarine phosphor
@@ -198,7 +218,7 @@ export function mountWorld(root) {
         const e = homing.t * homing.t * (3 - 2 * homing.t);
         rot = slerp(homing.from, HOME, e);
         if (homing.t >= 1) homing = null;
-      } else if (spinning && speedKey !== "pause") {
+      } else if (spinning && speedKey !== "pause" && !strike.active()) {
         // Slow turn about the planet's own axis.
         rot = qnorm(qmul(rot, qaxis([0, 1, 0], dt * (reduced ? 0.02 : 0.06) / zoom)));
       }
@@ -206,8 +226,20 @@ export function mountWorld(root) {
     // Weather runs on the same clock as the world: 4× time, 4× weather.
     if (speedKey !== "pause") waveT += dt; // paused means everything holds still
 
+    const R = qmat(rot);
+    const k = strike.frame(speedKey === "pause" ? 0 : dt, R);
+    const ph = strike.phase();
+    // Another missile can follow into the same hole once this one lands.
+    const can = strike.canLaunch(R);
+    const label = can ? (ph && ph !== "INBOUND" ? "FIRE AGAIN" : "LAUNCH") : (ph ?? "LAUNCH");
+    if (strikeBtn && label + can !== strikePhase) {
+      strikePhase = label + can;
+      strikeBtn.disabled = !can;
+      strikeBtn.setAttribute("aria-busy", String(!!ph));
+      if (strikeCap) strikeCap.textContent = label;
+    }
+
     if (renderer.ready()) {
-      const R = qmat(rot);
       const sunV = norm([-0.5, 0.45, 0.74]); // high and broad, like daylight
       const sun = mulT(R, sunV);
       const aspect = canvas.width / canvas.height;
@@ -217,9 +249,11 @@ export function mountWorld(root) {
       const ultra = aspect > 1.6; // widescreen: a bigger planet, nearer the middle
       const lens = 0.526 / ((wide ? (ultra ? 0.74 : 0.62) : phone ? Math.min(0.8, 0.8 * aspect) : Math.min(0.5, 0.72 * aspect)) * zoom);
       const centre = 1 - Math.min(1, (zoom - 1) / 1.2);
-      renderer.draw({
-        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, zoom: lens, plates, mono,
-        invRot: R.flat(), sun, offset: wide ? (ultra ? [0.17 * centre, -0.05 * centre] : [0.34 * centre, 0]) : [0, (phone ? 0 : -0.12) * centre], // phones: the title has its own row
+      const offset = wide ? (ultra ? [0.17 * centre, -0.05 * centre] : [0.34 * centre, 0]) : [0, (phone ? 0 : -0.12) * centre]; // phones: the title has its own row
+      lastView = { offset, lens, aspect, rot: R };
+      renderer.draw({ strike: k,
+        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, zoom: lens, plates, mono, landTop,
+        invRot: R.flat(), sun, offset: [offset[0] + k.shake[0], offset[1] + k.shake[1]],
       });
     }
 

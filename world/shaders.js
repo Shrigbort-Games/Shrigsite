@@ -21,10 +21,21 @@ uniform sampler2D uD0, uD1;           // plate view: plate tint rgb + tectonic h
 uniform float uPlates;                // 1 = show the plate heat map
 uniform sampler3D uNoise;
 uniform float uMix, uN, uVox, uMaxR, uTime, uAspect, uZoom, uMono;
+uniform float uLandTop; // 95th-percentile land height now: the top of the colour scale
 uniform int uSteps;
 uniform mat3 uInvRot;   // view -> planet
 uniform vec3 uSun;      // planet space
 uniform vec2 uOffset;   // planet centre on screen (NDC)
+// Missile strikes (strike.js): up to NC craters and NM missiles at once.
+uniform vec4 uCrA[6];   // crater: impact direction xyz, depth (0 = none)
+uniform vec4 uCrB[6];   // crater shape: squash axis * amount, seed
+uniform vec4 uCrC[6];   // scaffold top radius, refill front radius, scaffold alpha, rim strength
+uniform float uCrD[6];  // seconds since its last impact (< 0: blast over)
+uniform vec4 uMisA[8];  // missile: position xyz, alpha
+uniform vec4 uMisB[8];  // missile: where it was a moment ago
+uniform vec4 uWk[72];   // workers: xyz, alpha
+uniform float uClock;   // strike clock (stops when paused)
+uniform float uPix;     // NDC units per pixel
 
 const float PI = 3.14159265;
 const float LAND_BASE = 0.0035;  // first block above the waterline
@@ -74,6 +85,68 @@ vec3 plateColour(vec4 D) {
 }
 
 float noise(vec3 p) { return texture(uNoise, p).r; }
+
+// ---- Missile strikes ----------------------------------------------------
+const float CORE_R = 0.34;  // strike.js CORE_R
+const float SCAF = 0.02;    // scaffold lattice spacing
+const int NC = 6, NM = 8, NW = 72; // strike.js NC, NM, NW
+
+int gMask = 0; // craters this pixel's ray passes near (bit per crater)
+
+// Width of a crater's mouth for its depth (strike.js craterW).
+float craterW(float depth) { float x = clamp(depth / 0.7, 0.0, 1.0); return 0.16 + 0.16 * x * x * (3.0 - 2.0 * x); }
+// The refill front is ragged and boils a little, so blocks come back in
+// organic clumps rather than as one rising shell; scaled to the hole.
+float fillNoise(vec3 c, float depth) {
+  float k = clamp(depth * 2.5, 0.25, 1.0);
+  return ((noise(c * 3.1 + vec3(0.0, uClock * 0.06, 0.0)) - 0.5) * 0.09
+        + (noise(c * 11.0 - vec3(uClock * 0.11)) - 0.5) * 0.03) * k;
+}
+// A crater is a paraboloid bowl round its impact axis, made ragged: squashed
+// into an oval along a random axis, its outline lobed and its floor uneven,
+// so no two blasts leave the same hole. > 0 inside (roughly the distance
+// to its wall).
+float biteEdge(vec3 c, int i) {
+  vec4 A = uCrA[i], B = uCrB[i];
+  float depth = A.w;
+  float al = dot(c, A.xyz);
+  vec3 v = c - A.xyz * al;
+  float sq = length(B.xyz);
+  vec3 ax = B.xyz / max(sq, 1e-4);
+  v -= ax * dot(v, ax) * (1.0 - 1.0 / max(sq, 0.3)); // stretched along ax
+  vec3 dn = c / max(length(c), 1e-4);
+  float lobes = 0.7 + 0.6 * noise(dn * 4.0 + B.w);
+  float dd = depth * (0.75 + 0.5 * noise(dn * 9.0 + B.w * 1.7)), bottom = 1.0 - dd;
+  float rad = craterW(depth) * lobes * sqrt(clamp((al - bottom) / dd, 0.0, 1.6));
+  return rad - length(v) - max(bottom - al, 0.0) + (noise(c * 14.0 + B.w) - 0.5) * 0.03;
+}
+// Bounding sphere of crater i, rim and scorch included, for the ray tests.
+vec4 biteBound(int i) {
+  float depth = uCrA[i].w, W = craterW(depth);
+  return vec4(uCrA[i].xyz * (1.0 - depth * 0.5 + 0.03), length(vec2(depth * 0.5 + 0.1, W * 2.6)) + 0.03);
+}
+// > 0 where the ground at c (radius r) is blown away and not yet refilled,
+// and which crater did it.
+float craterIn(vec3 c, float r, out int which) {
+  float best = -1.0; which = -1;
+  for (int i = 0; i < NC; i++) {
+    if ((gMask & (1 << i)) == 0) continue;
+    float e = min(biteEdge(c, i), r - (uCrC[i].y + fillNoise(c, uCrA[i].w)));
+    if (e > best) { best = e; which = i; }
+  }
+  return best;
+}
+float craterIn(vec3 c, float r) { int w; return craterIn(c, r, w); }
+// The crater whose bowl c lies deepest in, and how deep.
+float biteAny(vec3 c, out int which) {
+  float best = -9.0; which = 0;
+  for (int i = 0; i < NC; i++) {
+    if ((gMask & (1 << i)) == 0) continue;
+    float e = biteEdge(c, i);
+    if (e > best) { best = e; which = i; }
+  }
+  return best;
+}
 
 // Where the plate boundaries run: 1 on a boundary, falling to 0 about one
 // sim cell away. The plate tint changes across a boundary, so the tint's
@@ -199,6 +272,13 @@ float terrainR(vec3 d, out vec4 A) {
 // sea alike, so ocean rifts stand as ridges).
 float surfaceR(vec3 d, out vec4 A) {
   float r = terrainR(d, A);
+  for (int i = 0; i < NC; i++) {
+    // Ejecta thrown up into a ragged ring just outside each crater's lip.
+    if ((gMask & (1 << i)) == 0 || uCrC[i].w <= 0.0) continue;
+    float W = craterW(uCrA[i].w);
+    float x = -biteEdge(d, i) / (W * 0.5);
+    if (x > -0.3 && x < 1.0) r += uCrC[i].w * 0.05 * W * smoothstep(-0.3, 0.05, x) * (1.0 - smoothstep(0.05, 1.0, x)) * (0.6 + 0.8 * noise(d * 14.0));
+  }
   if (uPlates < 0.5) return r;
   float heat, p = rift(d, heat);
   if (p <= 0.0) return r;
@@ -299,6 +379,236 @@ float isoLine(float v, float spacing, float widthPx) {
   return (1.0 - smoothstep(widthPx * 0.5, widthPx * 0.5 + 1.0, d) + 0.04 * exp(-d / 2.0)) * keep;
 }
 
+// Lines on the cube face the ray entered: the voxel edges.
+float blockEdge(vec3 hp, vec3 n) {
+  vec3 fv = fract(hp / uVox), ev = min(fv, 1.0 - fv), an = abs(n);
+  float eMin = an.x > 0.5 ? min(ev.y, ev.z) : an.y > 0.5 ? min(ev.x, ev.z) : min(ev.x, ev.y);
+  float pxV = length(fwidth(hp / uVox));
+  return (1.0 - smoothstep(pxV * 0.5, pxV * 1.5, eMin)) * (1.0 - smoothstep(0.12, 0.4, pxV));
+}
+
+// The crater's walls: the planet in cross-section. Strata run round the
+// globe as glowing rings, cooler crust giving way to hotter mantle the
+// deeper they go, lit from below by the core.
+vec3 wallShade(vec3 c, vec3 n, vec3 hp, int i) {
+  float r = length(c);
+  float dep = clamp((1.0 - r) / (1.0 - CORE_R), 0.0, 1.0);
+  vec3 lc = heatRamp(0.22 + 0.78 * dep);
+  float rs = r + (noise(c * 9.0) - 0.5) * 0.014;
+  float strata = isoLine(rs, 0.03, 1.0);
+  float major = isoLine(rs, 0.12, 1.6);
+  float diff = clamp((dot(n, uSun) + 0.45) / 1.45, 0.0, 1.0);
+  float coreLit = max(dot(n, -c / r), 0.0) * dep * dep;
+  vec3 col = vec3(0.03, 0.025, 0.035) * (0.4 + 0.6 * diff) + lc * (0.04 + 0.3 * coreLit + 0.12 * dep * dep * dep);
+  col += lc * max(strata * 0.18, major * 0.5) + vec3(0.25, 0.85, 1.0) * blockEdge(hp, n) * 0.1;
+  // Freshly laid blocks flash white-cyan and cool.
+  if (i >= 0 && uCrC[i].y > 0.0 && biteEdge(c, i) > 0.0) {
+    // Each new block lights up with a bright outline, then cools.
+    float fresh = 1.0 - smoothstep(0.0, 0.05, uCrC[i].y + fillNoise(c, uCrA[i].w) - r);
+    float pop = pow(fresh, 3.0) * (0.6 + 0.4 * hash3(floor(c / uVox)));
+    col = mix(col, vec3(0.015, 0.03, 0.04), 0.5 * (1.0 - fresh))
+        + vec3(0.4, 1.0, 1.0) * (blockEdge(hp, n) * fresh * 0.9 + pop * 0.12);
+  }
+  return col;
+}
+
+// Rings of q (unit sphere) sliced across a slowly wheeling axis.
+float coreRings(vec3 q, vec3 ax, float dens, float phase) {
+  float v = dot(q, normalize(ax)) * dens + phase;
+  float fw = max(fwidth(v), 1e-4);
+  float d = abs(fract(v + 0.5) - 0.5) / fw;
+  // Rings packed tighter than a few pixels merge into their average glow
+  // rather than moire, so the net reads as a solid shell from afar.
+  return mix(1.0 - smoothstep(0.3, 1.1, d), 0.55, smoothstep(0.2, 0.4, fw));
+}
+// A dense, turning wireframe: four families of rings, each about its own
+// wandering axis, so the net shimmers as they slide past each other.
+float coreNet(vec3 q, float T, float dens) {
+  float l = 0.0;
+  l = max(l, coreRings(q, vec3(sin(T * 0.31), 1.0, cos(T * 0.23)), dens, T * 0.4));
+  l = max(l, coreRings(q, vec3(1.0, cos(T * 0.27), sin(T * 0.19)), dens, -T * 0.35));
+  l = max(l, coreRings(q, vec3(cos(T * 0.17), sin(T * 0.29), 1.0), dens, T * 0.3));
+  l = max(l, coreRings(q, vec3(0.7, -0.7, sin(T * 0.4)), dens * 0.6, -T * 0.5));
+  return l;
+}
+vec3 coreShade(vec3 ro, vec3 rd, vec2 tc, float rc) {
+  float T = uClock;
+  vec3 qF = (ro + rd * tc.x) / rc, qB = (ro + rd * tc.y) / rc;
+  float b = dot(-ro, rd);
+  float dm = length(ro + rd * b) / rc; // 0 through the middle, 1 at the edge
+  float throb = 0.5 + 0.5 * sin(T * 3.0);
+  // Phosphor aquamarine (the page's #57f7bd), white-hot where it's brightest.
+  const vec3 AQ = vec3(0.34, 0.97, 0.74), AQ_HI = vec3(0.83, 1.0, 0.92), AQ_LO = vec3(0.02, 0.16, 0.12);
+  float plasma = noise(qF * 1.5 + vec3(T * 0.08));
+  vec3 col = AQ_LO * (0.6 + 0.6 * exp(-dm * dm * 3.0) * (0.7 + 0.6 * throb));
+  // Tightly packed nets, so the core reads as a nearly solid, crawling shell.
+  float net = max(coreNet(qF, T, 42.0), coreNet(qF, -T * 0.6, 23.0) * 0.8);
+  col += mix(AQ, AQ_HI, plasma * plasma) * net * (0.45 + 0.4 * plasma);
+  col += AQ * coreNet(qB, T, 42.0) * 0.1; // the far side, through the gaps
+  // An inner core turning the other way.
+  vec2 ti = sphere(ro, rd, rc * 0.55);
+  if (ti.x > 0.0) col += AQ_HI * coreNet((ro + rd * ti.x) / (rc * 0.55), -T * 1.7, 18.0) * 0.18;
+  // Bright rim.
+  col += AQ_HI * pow(dm, 6.0) * 0.5;
+  return col;
+}
+
+// The scaffold: a lattice of struts filling the hole, standing wherever the
+// crew has raised it (from the floor up to uBuild.x) and below the old ground. Traced as a
+// lattice: wherever the ray crosses a lattice plane, a line is drawn where
+// that plane's own grid runs. Additive, so it reads as glowing wire.
+vec3 scaffold(vec3 ro, vec3 rd, float t0, float t1, int k) {
+  vec3 acc = vec3(0.0);
+  float trans = 1.0; // nearer struts hide those behind, a little
+  float pxA = uZoom * uPix / 1.6;
+  vec3 stp = sign(rd);
+  vec3 tDelta = abs(SCAF / rd);
+  vec3 cell = floor((ro + rd * t0) / SCAF);
+  vec3 tMax = ((cell + max(stp, 0.0)) * SCAF - ro) / rd;
+  for (int i = 0; i < 110; i++) {
+    float t; int ax;
+    if (tMax.x < tMax.y && tMax.x < tMax.z) { t = tMax.x; tMax.x += tDelta.x; ax = 0; }
+    else if (tMax.y < tMax.z)               { t = tMax.y; tMax.y += tDelta.y; ax = 1; }
+    else                                    { t = tMax.z; tMax.z += tDelta.z; ax = 2; }
+    if (t > t1) break;
+    vec3 x = ro + rd * t;
+    float r = length(x);
+    if (r > uCrC[k].x || r < CORE_R + 0.01 || biteEdge(x, k) < 0.0) continue;
+    float surf = 1.0 + LAND_BASE + max(simA(atlasUV(x / r)).r, 0.0) * KM * 1.4;
+    if (r > surf) continue;
+    vec2 pp = ax == 0 ? x.yz : ax == 1 ? x.xz : x.xy;
+    vec2 g = abs(fract(pp / SCAF + 0.5) - 0.5) * SCAF;
+    float px = t * pxA;
+    float line = 1.0 - smoothstep(0.5 * px, 1.5 * px, min(g.x, g.y));
+    float fresh = exp(-(uCrC[k].x - r) * 60.0);
+    float depthK = 0.6 + 0.4 * smoothstep(CORE_R, 1.0, r);
+    acc += mix(vec3(0.2, 0.75, 1.0), vec3(0.85, 1.0, 1.0), fresh) * line * (0.16 + 0.6 * fresh) * depthK * trans;
+    trans *= 1.0 - 0.3 * line;
+    if (trans < 0.05) break;
+  }
+  return acc * uCrC[k].z;
+}
+
+// Shock rings sweeping out over the ground from each impact.
+vec3 shock(vec3 up) {
+  vec3 c = vec3(0.0);
+  for (int i = 0; i < NC; i++) {
+    float a = uCrD[i];
+    if (a < 0.0) continue;
+    float ang = acos(clamp(dot(up, uCrA[i].xyz), -1.0, 1.0));
+    c += vec3(1.0, 0.75, 0.4) * exp(-pow((ang - a * 1.1) / (0.015 + a * 0.02), 2.0)) * exp(-a * 1.3) * 1.4;
+  }
+  return c;
+}
+
+// The bomb: a gunmetal sphere seamed with panel lines, spinning as it
+// falls, a band of orange running lights blinking round its middle.
+vec3 bomb(vec3 n, vec3 rd, float seed, float px) {
+  float T = uClock;
+  // Spin about a tilted axis.
+  float a = T * 2.4 + seed * 6.0, ca = cos(a), sa = sin(a);
+  vec3 q = vec3(ca * n.x + sa * n.z, n.y, -sa * n.x + ca * n.z);
+  float tl = 0.35, ct = cos(tl), st = sin(tl);
+  q = vec3(q.x, ct * q.y - st * q.z, st * q.y + ct * q.z);
+  float lat = asin(clamp(q.y, -1.0, 1.0)), lon = atan(q.z, q.x);
+  // Metal: dark, with a hard sun glint and a cool rim.
+  float diff = max(dot(n, uSun), 0.0);
+  vec3 h = normalize(uSun - rd);
+  float spec = pow(max(dot(n, h), 0.0), 60.0);
+  float fres = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+  vec3 col = vec3(0.07, 0.08, 0.09) + vec3(0.22, 0.24, 0.27) * diff + vec3(1.0, 0.95, 0.9) * spec * 0.9 + vec3(0.3, 0.6, 0.75) * fres * 0.35;
+  // Panel seams: latitude bands and staggered meridians.
+  float band = lat / 0.35;
+  float row = floor(band);
+  float mer = lon / 0.5236 + row * 0.5;
+  float fwB = max(fwidth(band), 1e-3), fwM = max(fwidth(mer), 1e-3);
+  float seam = max(1.0 - smoothstep(0.3, 1.2, abs(fract(band) - 0.5) * 2.0 * 0.5 / fwB - 0.0 + (0.5 - abs(fract(band) - 0.5)) / fwB * 0.0),
+                   0.0);
+  seam = max(1.0 - smoothstep(0.4, 1.3, (0.5 - abs(fract(band) - 0.5)) / fwB),
+             1.0 - smoothstep(0.4, 1.3, (0.5 - abs(fract(mer) - 0.5)) / fwM));
+  col *= 1.0 - 0.6 * seam;
+  col += vec3(0.25, 0.85, 1.0) * seam * 0.08;
+  // Orange running lights round the equator, blinking in a chase, and two
+  // steady beacons at the poles.
+  float ring = 1.0 - smoothstep(0.05, 0.1, abs(lat));
+  float slot = floor(lon / 0.785);
+  float blink = step(0.5, fract(T * 2.2 - slot * 0.125 + seed));
+  float cell = 1.0 - smoothstep(0.18, 0.3, abs(fract(lon / 0.785) - 0.5));
+  vec3 orange = vec3(1.0, 0.45, 0.08);
+  col += orange * ring * cell * (0.25 + 1.6 * blink);
+  col += orange * (1.0 - smoothstep(0.06, 0.12, abs(abs(lat) - 1.45))) * (0.6 + 0.6 * step(0.5, fract(T * 1.3 + seed)));
+  return col;
+}
+
+// The missiles, the fireballs and the workers, over everything else; tStop
+// is where the ray met something solid.
+vec3 fx(vec3 ro, vec3 rd, float tStop) {
+  vec3 c = vec3(0.0);
+  float pxA = uZoom * uPix / 1.6;
+  for (int i = 0; i < NM; i++) {
+    vec4 M = uMisA[i];
+    if (M.w <= 0.0) continue;
+    const float BR = 0.014; // bomb radius
+    vec3 Mc = M.xyz;
+    // A thin orange ion trail.
+    vec3 a = uMisB[i].xyz, ab = Mc - a, w0 = ro - a;
+    float bb = dot(rd, ab), cc = dot(ab, ab), dd = dot(rd, w0), ee = dot(ab, w0);
+    float den = cc - bb * bb;
+    float s = clamp(den > 1e-9 ? (ee - bb * dd) / den : 1.0, 0.0, 1.0);
+    vec3 q = a + ab * s;
+    float t = dot(q - ro, rd);
+    if (t > 0.0 && t < tStop) {
+      float dist = length(ro + rd * t - q), px = t * pxA;
+      float w = max(px * 1.2, BR * 0.35 * s);
+      c += vec3(1.0, 0.45, 0.1) * (exp(-dist / w) * 0.5) * s * s * M.w;
+    }
+    // The ball itself, and a faint orange halo round it.
+    vec2 tb = sphere(ro - Mc, rd, BR);
+    if (tb.x > 0.0 && tb.x < tStop) {
+      vec3 n = normalize(ro + rd * tb.x - Mc);
+      c = bomb(n, rd, float(i) * 0.37, tb.x * pxA) * M.w;
+    } else {
+      float tc = dot(Mc - ro, rd);
+      if (tc > 0.0 && tc < tStop) {
+        float d = length(ro + rd * tc - Mc);
+        float px = tc * pxA;
+        c += vec3(1.0, 0.5, 0.15) * exp(-max(d - BR, 0.0) / max(px * 3.0, BR * 0.4)) * 0.25 * M.w;
+      }
+    }
+  }
+  for (int i = 0; i < NC; i++) {
+    float age = uCrD[i];
+    if (age < 0.0) continue;
+    vec3 P = uCrA[i].xyz * 1.005;
+    float R = 0.03 + 0.16 * (1.0 - exp(-age * 4.0));
+    float fade = exp(-age * 1.8);
+    float tp = dot(P - ro, rd);
+    float d = length(ro + rd * tp - P);
+    float px = max(tp, 0.1) * pxA;
+    float ball = smoothstep(R, 0.0, d);
+    c += heatRamp(clamp(1.0 - age * 0.5 - d / R * 0.3, 0.0, 1.0)) * ball * ball * fade * 2.0 * (tp < tStop + R ? 1.0 : 0.25);
+    // The fireball's wireframe shell.
+    c += vec3(1.0, 0.8, 0.5) * exp(-pow((d - R * 1.15) / (px * 1.5), 2.0)) * fade * 0.8;
+    c += vec3(1.0, 0.92, 0.8) * exp(-age * 9.0) * 0.4; // the flash
+  }
+  // Workers: tiny amber wireframe diamonds with a bright centre, always a
+  // few pixels across however close you are; they're very small.
+  for (int i = 0; i < NW; i++) {
+    vec4 w = uWk[i];
+    if (w.w <= 0.0) continue;
+    float tw = dot(w.xyz - ro, rd);
+    if (tw <= 0.0 || tw > tStop + 0.02) continue;
+    vec3 v = (ro + rd * tw - w.xyz) * uInvRot;
+    float px = tw * pxA;
+    float l1 = abs(v.x) + abs(v.y * 0.75);
+    float ring = 1.0 - smoothstep(0.5 * px, 1.2 * px, abs(l1 - 3.5 * px));
+    float dotC = 1.0 - smoothstep(0.5 * px, 1.3 * px, length(v.xy));
+    float halo = exp(-length(v.xy) / (px * 4.0)) * 0.25;
+    c += (vec3(1.0, 0.95, 0.45) * (ring + dotC) + vec3(1.0, 0.8, 0.2) * halo) * w.w;
+  }
+  return c;
+}
+
 void main() {
   vec2 p = vUv - uOffset;
   p.x *= uAspect;
@@ -322,16 +632,37 @@ void main() {
   vec3 glow = dmin > 1.0 ? vec3(0.2, 0.85, 1.0) * (exp(-pow((dmin - 1.018) / 0.0035, 2.0)) * 0.9 + exp(-(dmin - 1.0) / 0.035) * 0.1)
                            * (0.3 + 0.7 * sunSide) : vec3(0.0);
 
-  if (tOuter.x < 0.0) { outColor = vec4(gradeOut(glow), 1.0); return; }
+  if (tOuter.x < 0.0) { outColor = vec4(gradeOut(glow + fx(ro, rd, 1e9)), 1.0); return; }
 
   vec2 tShell = sphere(ro, rd, uMaxR);
   vec2 tSea = sphere(ro, rd, 1.0);
   float tEnd = tSea.x > 0.0 ? tSea.x : tShell.y;
+  float seaT = tSea.x;
+
+  // Craters: rays that fall into one go on past the sea level, down the
+  // walls, as far as the core.
+  float tBexit = -1.0;
+  for (int i = 0; i < NC; i++) {
+    if (uCrA[i].w <= 0.0) continue;
+    vec4 bb = biteBound(i);
+    vec2 tb = sphere(ro - bb.xyz, rd, bb.w);
+    if (tb.y > 0.0) { gMask |= 1 << i; tBexit = max(tBexit, tb.y); }
+  }
+  bool crater = gMask != 0;
+  vec2 tCore = vec2(-1.0);
+  float coreR = CORE_R * (1.0 + 0.02 * sin(uClock * 2.0));
+  int steps = uSteps;
+  if (crater) {
+    if (seaT > 0.0 && craterIn(ro + rd * seaT, 1.0) > 0.0) { seaT = -1.0; tEnd = tBexit + 0.08; }
+    tCore = sphere(ro, rd, coreR);
+    if (tCore.x > 0.0) tEnd = min(tEnd, tCore.x);
+    steps = min(uSteps + 200, 400);
+  }
 
   bool hit = false;
   vec3 hitN = vec3(0.0), hitC = vec3(0.0);
   vec4 hitA = vec4(0.0);
-  float hitDepth = 0.0, hitT = 0.0;
+  float hitDepth = 0.0, hitT = 0.0, tLast = 0.0;
 
   if (tShell.x > 0.0) {
     float t = tShell.x + 1e-4;
@@ -343,17 +674,24 @@ void main() {
     vec3 nrm = -stp * vec3(0.0, 0.0, 1.0);
     vec3 lastAxis = vec3(0.0);
     for (int i = 0; i < 400; i++) {
-      if (i >= uSteps || t > tEnd) break;
+      tLast = t;
+      if (i >= steps || t > tEnd) break;
       vec3 c = (cell + 0.5) * uVox;
       float r = length(c);
       vec4 A;
       float sR = surfaceR(c / r, A);
-      if (r < sR && r > 1.0) {
+      float cin = -1.0;
+      bool near = false;
+      if (crater) { int wch; cin = craterIn(c, r); near = biteAny(c, wch) > -0.06; }
+      if (r < sR && (r > 1.0 || near) && cin <= 0.0) {
         hit = true; hitC = c; hitA = A; hitDepth = sR - r; hitT = t;
         hitN = dot(lastAxis, lastAxis) > 0.0 ? -stp * lastAxis : normalize(c);
         break;
       }
+      // Out of the hole into open water below the sea surface.
+      if (near && cin <= 0.0 && r < 1.0) { seaT = t; break; }
       float gap = r - sR;
+      if (crater) gap = max(gap, cin * 0.5 - 0.03);
       if (gap > 5.0 * uVox) {
         // Far above the ground: leap, then resume cube stepping.
         t += gap * 0.55;
@@ -371,7 +709,21 @@ void main() {
 
   vec3 surfP;
   vec3 emis = vec3(0.0); // lava light, added after the haze
-  if (hit) {
+  int wallI = -1;
+  bool wallHit = hit && crater && hitDepth > 2.0 * uVox && biteAny(hitC, wallI) > -0.1;
+  bool coreHit = crater && !hit && seaT <= 0.0 && tCore.x > 0.0 && tLast >= tCore.x - 0.01;
+  if (wallHit) {
+    col = wallShade(hitC, hitN, ro + rd * hitT, wallI);
+    surfP = hitC;
+  } else if (coreHit) {
+    col = coreShade(ro, rd, tCore, coreR);
+  } else if (crater && seaT <= 0.0 && tLast > tShell.x && length(ro + rd * tLast) < 1.0) {
+    // Ran out of steps deep in a crater: call it the wall it was nearing.
+    vec3 p = ro + rd * tLast;
+    int wi; biteAny(p, wi);
+    col = wallShade(p, -rd, p, wi);
+    coreHit = true; // no haze, no limb glow
+  } else if (hit) {
     vec3 up = normalize(hitC);
     vec2 uv = atlasUV(up);
     vec4 B = simB(uv);
@@ -458,9 +810,12 @@ void main() {
       // past it, the ray grazes it), and the lines there broke into
       // speckle and streaks: fade them out as the view turns edge-on.
       float graze = tg.x > 0.0 ? smoothstep(0.12, 0.35, dot(gd, -rd)) : 0.0;
-      // Sim heights: lowlands ~0.5, most ranges ~3, peaks past 4.
-      float hn = clamp(hs / 4.4, 0.0, 1.0);
-      vec3 lc = spectrum(0.4 + 0.6 * hn * hn * (3.0 - 2.0 * hn));
+      // Colours span the land's current height range, so an old world with
+      // tall ranges still runs green to red instead of saturating.
+      float hn = clamp(hs / uLandTop, 0.0, 1.0);
+      // Eased so typical land sits in green-yellow and only the true high
+      // ranges reach orange and red.
+      vec3 lc = spectrum(0.4 + 0.6 * pow(hn, 1.5));
       float iso = isoLine(hs, 0.25, 1.25) * graze;
       float major = isoLine(hs, 1.0, 1.75) * graze;
       // Block edges on the face the ray entered.
@@ -483,8 +838,8 @@ void main() {
       col = fill + (lc * max(iso * 0.27, major * 0.62) * lineK + vec3(0.25, 0.85, 1.0) * edge * 0.14) * vis;
     }
     surfP = hitC;
-  } else if (tSea.x > 0.0) {
-    vec3 sp = ro + rd * tSea.x;
+  } else if (seaT > 0.0) {
+    vec3 sp = ro + rd * seaT;
     vec3 up = normalize(sp);
     // Colour the sea per voxel column so shallows read as blocks too.
     vec3 q = normalize((floor(sp / uVox) + 0.5) * uVox);
@@ -557,8 +912,20 @@ void main() {
     surfP = sp;
   }
 
-  if (hit || tSea.x > 0.0) {
+  if ((hit && !wallHit) || (seaT > 0.0 && !coreHit)) {
     vec3 up = normalize(surfP);
+    // Around a crater: scorched ground with embers, and the shock ring.
+    float burn = 0.0;
+    for (int i = 0; i < NC; i++) {
+      if ((gMask & (1 << i)) == 0 || uCrC[i].w <= 0.0) continue;
+      float W = craterW(uCrA[i].w);
+      burn = max(burn, uCrC[i].w * (1.0 - smoothstep(0.0, W * 0.9, -biteEdge(up, i) + (noise(up * 6.0) - 0.5) * W * 0.4)));
+    }
+    if (burn > 0.0) {
+      float ember = smoothstep(0.66, 0.78, noise(up * 12.0 + vec3(0.0, uClock * 0.1, 0.0)));
+      col = col * (1.0 - 0.6 * burn) + heatRamp(0.62) * ember * burn * 0.25;
+    }
+    emis += shock(up);
     // Vector style: only a faint cyan rim where the surface turns away.
     float mu = max(dot(up, -rd), 0.0);
     float sunUp = max(dot(up, uSun), 0.0);
@@ -567,7 +934,16 @@ void main() {
     col += emis;
   }
 
-  col += glow * (hit ? 0.0 : 1.0);
+  col += glow * (hit || coreHit ? 0.0 : 1.0);
+
+  float tStop = hit ? hitT : seaT > 0.0 ? seaT : coreHit ? tCore.x : 1e9;
+  for (int i = 0; i < NC; i++) {
+    if ((gMask & (1 << i)) == 0 || uCrC[i].z <= 0.0) continue;
+    vec4 bb = biteBound(i);
+    vec2 tb = sphere(ro - bb.xyz, rd, bb.w);
+    col += scaffold(ro, rd, max(tb.x, 0.0), min(tStop, tb.y), i);
+  }
+  col += fx(ro, rd, tStop);
 
   outColor = vec4(gradeOut(col), 1.0);
 }`;
