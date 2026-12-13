@@ -140,19 +140,19 @@
     @media (prefers-reduced-motion: reduce) { .readout { animation: none; } }
     .world-bar { align-items: flex-end; }
     .clock { display: none; }
-    .key, .speeds button { color: var(--cyan); border-color: var(--cyan); box-shadow: 3px 3px 0 #0b3540; text-shadow: 0 0 6px rgba(70, 220, 255, .35); }
-    .icon svg { filter: drop-shadow(0 0 3px rgba(70, 220, 255, .4)); }
-    .key:hover, .speeds button:hover { color: #c8f4ff; border-color: #c8f4ff; }
-    .key:active, .speeds button:active { box-shadow: 1px 1px 0 #0b3540; }
-    .key[aria-pressed="true"], .speeds button[aria-pressed="true"] { color: #000; border-color: var(--cyan); background: var(--cyan) repeating-linear-gradient(0deg, rgba(0, 0, 0, .12) 0 1px, transparent 1px 3px); box-shadow: 0 0 12px rgba(70, 220, 255, .35); }
-    .key:focus-visible, .speeds button:focus-visible { outline-color: var(--cyan); }
+    .key, .speeds button { color: var(--amber); border-color: var(--vline); box-shadow: 3px 3px 0 #3a1c04; text-shadow: 0 0 6px rgba(255, 138, 31, .35); }
+    .icon svg { filter: drop-shadow(0 0 3px rgba(255, 138, 31, .4)); }
+    .key:hover, .speeds button:hover { color: #ffd2a6; border-color: var(--amber); }
+    .key:active, .speeds button:active { box-shadow: 1px 1px 0 #3a1c04; }
+    .key[aria-pressed="true"], .speeds button[aria-pressed="true"] { color: #000; border-color: var(--amber); background: var(--amber) repeating-linear-gradient(0deg, rgba(0, 0, 0, .12) 0 1px, transparent 1px 3px); box-shadow: 0 0 12px rgba(255, 138, 31, .35); }
+    .key:focus-visible, .speeds button:focus-visible { outline-color: var(--amber); }
     .card { border-color: var(--vline); }
     .card:hover, .card:focus-within { border-color: var(--amber); box-shadow: 0 0 18px rgba(255, 138, 31, .12); }
     .card img { border-bottom-color: var(--vline); }
     .meta, .label { color: var(--amber); }
     footer { border-top-color: var(--vline); }
-    .email-chip .copy { color: var(--cyan); border-color: var(--cyan); }
-    .email-chip .copy:hover, .email-chip .copy:focus-visible, .email-chip .copy.copied { background: var(--cyan); color: #000; }
+    .email-chip .copy { color: var(--amber); border-color: var(--amber); }
+    .email-chip .copy:hover, .email-chip .copy:focus-visible, .email-chip .copy.copied { background: var(--amber); color: #000; }
 
     /* ---- Side instruments: decoration only. Glyph rain and made-up
        readouts in the same dot-matrix look, down both edges of the hero. ---- */
@@ -189,15 +189,15 @@
     .side .tick { position: relative; font-family: var(--pixel); font-size: 7px; letter-spacing: .1em; color: var(--vline); white-space: pre; line-height: 1.6; }
     @media (max-width: 1240px) { .side { display: none; } }
 
-    /* The keys: one cyan-outlined rectangle split into cells, not separate
+    /* The keys: one orange-outlined rectangle split into cells, not separate
        buttons. On phones it hangs flush under the readout, the same width. */
-    .bar-right { display: flex; flex-wrap: nowrap; gap: 0; border: 1px solid var(--cyan); background: #000; }
+    .bar-right { display: flex; flex-wrap: nowrap; gap: 0; border: 1px solid var(--vline); background: #000; }
     .bar-right .speeds { display: flex; gap: 0; }
-    .bar-right .key, .bar-right .speeds button { border: 0; border-left: 1px solid var(--cyan); box-shadow: none; background: #000; height: 36px; }
+    .bar-right .key, .bar-right .speeds button { border: 0; border-left: 1px solid var(--vline); box-shadow: none; background: #000; height: 36px; }
     .bar-right > :first-child { border-left: 0; }
     .bar-right .key:active, .bar-right .speeds button:active { transform: none; box-shadow: none; }
-    .bar-right .key:hover, .bar-right .speeds button:hover { background: rgba(70, 220, 255, .14); color: #c8f4ff; border-color: var(--cyan); }
-    .bar-right .key[aria-pressed="true"], .bar-right .speeds button[aria-pressed="true"] { transform: none; box-shadow: none; background: var(--cyan); color: #000; }
+    .bar-right .key:hover, .bar-right .speeds button:hover { background: rgba(255, 138, 31, .14); color: #ffd2a6; border-color: var(--vline); }
+    .bar-right .key[aria-pressed="true"], .bar-right .speeds button[aria-pressed="true"] { transform: none; box-shadow: none; background: var(--amber); color: #000; }
     .bar-right .key:focus-visible, .bar-right .speeds button:focus-visible { outline-offset: -4px; }
     @media (max-width: 700px) {
       .mark { margin-top: 0; }
