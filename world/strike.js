@@ -23,6 +23,9 @@ const DIG = 0.45;                      // seconds the blast takes to open the cr
 const AIM = 0.08;                      // spread of the aim: one standard deviation, in radians off the planet's face
 const SCAF = 0.04;                     // scaffold lattice spacing (shaders.js SCAF)
 const WALK = 0.07;                     // worker speed, planet radii per second
+const G = 24;                          // scaffold columns per side, per crater (shaders.js uScafH)
+const BRUSH = 0.07;                    // how far round a worker its struts go up
+const LAG = 0.12;                      // columns this far behind schedule catch up on their own
 
 const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -59,8 +62,10 @@ export function createStrike() {
   const missiles = [];
   const out = {
     crA: new Float32Array(NC * 4), crB: new Float32Array(NC * 4), crC: new Float32Array(NC * 4), crD: new Float32Array(NC),
+    blastP: new Float32Array(NC * 4), // where each crater's last missile actually hit
     misA: new Float32Array(NM * 4), misB: new Float32Array(NM * 4),
     wk: new Float32Array(NW * 4), wkT: new Float32Array(NW * 4), hole: new Float32Array(NW * 4),
+    scafH: new Float32Array(NC * G * G), // scaffold height per column: row j, then crater k, column i
     shake: [0, 0], clock: 0,
   };
 
@@ -108,7 +113,10 @@ export function createStrike() {
       for (let i = 0; i < PER; i++) c.workers.push({ pos: null, tgt: null, next: 0, speed: 3 + Math.random() * 3, delay: Math.random() * 0.8 });
     }
     c.a = 0;
+    c.hit = P;
     c.tl = timeline(c.depth);
+    c.H = new Float32Array(G * G); // the scaffold starts over
+    c.level = 1 - c.depth + SCAF;  // the layer the crew is on now
     const [T1, T2] = frame3(c.P);
     c.T1 = T1; c.T2 = T2;
     // Each worker has its own hatch at a random spot round the crater.
@@ -120,6 +128,45 @@ export function createStrike() {
     });
   }
 
+  // Which scaffold column of crater c the point x stands in.
+  function colOf(c, x) {
+    const i = Math.max(0, Math.min(G - 1, Math.floor(dot(x, c.T1) / SCAF) + G / 2));
+    const j = Math.max(0, Math.min(G - 1, Math.floor(dot(x, c.T2) / SCAF) + G / 2));
+    return j * G + i;
+  }
+  // Raise the scaffold round a worker to just above where it stands, but
+  // never past the layer the crew is on.
+  function build(c, w) {
+    const r = Math.min(c.level, Math.hypot(...w.pos) + SCAF * 0.6);
+    const u = dot(w.pos, c.T1) / SCAF + G / 2, v = dot(w.pos, c.T2) / SCAF + G / 2, br = BRUSH / SCAF;
+    for (let j = Math.max(0, Math.floor(v - br)); j <= Math.min(G - 1, Math.ceil(v + br)); j++)
+      for (let i = Math.max(0, Math.floor(u - br)); i <= Math.min(G - 1, Math.ceil(u + br)); i++)
+        if (Math.hypot(i + 0.5 - u, j + 0.5 - v) <= br) c.H[j * G + i] = Math.max(c.H[j * G + i], r);
+  }
+  // The crew works layer by layer: once nearly every column inside the hole
+  // at this layer is built up to it, they move up one.
+  function nextLevel(c) {
+    if (c.level >= 1.03) return;
+    const reach = Math.sin(capAngle(c.level, c.depth)) * c.level * 0.7 / SCAF;
+    let n = 0, done = 0;
+    for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+      if (Math.hypot(i + 0.5 - G / 2, j + 0.5 - G / 2) > reach) continue;
+      n++;
+      if (c.H[j * G + i] >= c.level - 1e-4) done++;
+    }
+    if (!n || done / n >= 0.85) c.level = Math.min(1.03, c.level + SCAF);
+  }
+  // The spot at the work front the scaffold is furthest behind, of a few.
+  function laggingSpot(c, f) {
+    let best = null, low = Infinity;
+    for (let n = 0; n < 6; n++) {
+      const x = spotIn(c, f), h = c.H[colOf(c, x)];
+      if (h < low) { low = h; best = x; }
+    }
+    return best;
+  }
+  // Roughly inside crater c's hole (strike.js keeps no exact shape).
+  const biteIn = (c, x) => Math.acos(Math.min(1, dot(nrm(x), c.P))) < capAngle(Math.hypot(...x), c.depth) * 1.3;
   // A random lattice node inside crater c on the shell of radius f.
   function spotIn(c, f) {
     const amax = capAngle(f, c.depth) * 0.6;
@@ -169,6 +216,7 @@ export function createStrike() {
       if (!c) {
         out.crA.fill(0, i * 4, i * 4 + 4); out.crD[i] = -1;
         for (const arr of [out.wk, out.wkT, out.hole]) arr.fill(0, i * PER * 4, (i + 1) * PER * 4);
+        for (let j = 0; j < G; j++) out.scafH.fill(0, j * NC * G + i * G, j * NC * G + i * G + G);
         continue;
       }
       c.a += dt;
@@ -187,6 +235,7 @@ export function createStrike() {
       out.crB.set([...c.squash, c.seed], i * 4);
       out.crC.set([scafF, c.fillF, scafAlpha, rim], i * 4);
       out.crD[i] = a < 3 ? a : -1;
+      out.blastP.set([...sc(c.hit, 1.02), 0], i * 4);
 
       // Workers: out of their hatches, along the lattice laying struts at
       // the work front, then back down their hatches.
@@ -202,9 +251,11 @@ export function createStrike() {
             open = 1 - smooth((a - t0 - 0.3) / 0.3);
             w.seg = null;
           } else if (a < back) { // working
-            const f = Math.min(Math.max(a < tl.FILL_A ? scafF : c.fillF, bottom + 0.02), 1.0);
-            if (!w.tgt || Math.abs(Math.hypot(...w.tgt) - f) > 0.04) { w.tgt = spotIn(c, f); w.seg = null; }
-            if (walk(w, dt * w.speed / 4.5) && a > w.next) { w.tgt = spotIn(c, f); w.next = a + 0.2 + Math.random() * 0.6; }
+            const f = Math.min(Math.max(a < tl.FILL_A ? c.level - SCAF * 0.5 : c.fillF, bottom + 0.02), 1.0);
+            const pick = () => (a < tl.FILL_A ? laggingSpot(c, f) : spotIn(c, f));
+            if (!w.tgt || Math.abs(Math.hypot(...w.tgt) - f) > 0.04) { w.tgt = pick(); w.seg = null; }
+            if (walk(w, dt * w.speed / 3) && a > w.next) { w.tgt = pick(); w.next = a + 0.2 + Math.random() * 0.6; }
+            if (a < tl.FILL_A && biteIn(c, w.pos)) build(c, w);
           } else { // heading home, then down the hatch
             if (w.tgt !== surf && !w.homing) { w.tgt = surf; w.seg = null; w.homing = true; }
             if (walk(w, dt * 1.6)) {
@@ -221,6 +272,18 @@ export function createStrike() {
         out.wkT.set([...(w.seg && alpha > 0 ? w.seg.from : w.pos), w.seg ? 1 : 0], k4);
         out.hole.set([...w.home, open], k4);
       });
+
+      // The scaffold goes up where the crew works; anything left far behind
+      // the schedule catches up on its own so the job still finishes.
+      if (a >= tl.SCAF_A) {
+        // Behind schedule: the layer moves up anyway, and columns left far
+        // below it fill in.
+        if (c.level < scafF - LAG) c.level = Math.min(1.03, c.level + SCAF);
+        const floorH = Math.min(c.level - SCAF, scafF - LAG);
+        for (let n = 0; n < G * G; n++) if (c.H[n] < floorH) c.H[n] = floorH;
+        if (a < tl.FILL_A) nextLevel(c);
+      }
+      for (let j = 0; j < G; j++) out.scafH.set(c.H.subarray(j * G, j * G + G), j * NC * G + i * G);
 
       if (a >= tl.END) craters[i] = null;
     }

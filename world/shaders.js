@@ -31,6 +31,7 @@ uniform vec4 uCrA[6];   // crater: impact direction xyz, depth (0 = none)
 uniform vec4 uCrB[6];   // crater shape: squash axis * amount, seed
 uniform vec4 uCrC[6];   // scaffold top radius, refill front radius, scaffold alpha, rim strength
 uniform float uCrD[6];  // seconds since its last impact (< 0: blast over)
+uniform vec4 uBlastP[6]; // where that impact actually hit (a crater's centre drifts as it's re-hit)
 uniform vec4 uMisA[8];  // missile: position xyz, alpha
 uniform vec4 uMisB[8];  // missile: where it was a moment ago
 uniform vec4 uWk[48];   // workers: xyz, alpha
@@ -110,8 +111,9 @@ float craterW(float depth) { float x = clamp(depth / 0.7, 0.0, 1.0); return 0.16
 // organic clumps rather than as one rising shell; scaled to the hole.
 float fillNoise(vec3 c, float depth) {
   float k = clamp(depth * 2.5, 0.25, 1.0);
-  return ((noise(c * 2.6 + vec3(0.0, uClock * 0.05, 0.0)) - 0.5) * 0.07
-        + (noise(c * 6.0 - vec3(uClock * 0.06)) - 0.5) * 0.01) * k;
+  // One broad, slow octave only: a smooth surface never leaves a lone
+  // block standing (or a lone hole) where it crosses the voxel grid.
+  return (noise(c * 2.2 + vec3(0.0, uClock * 0.02, 0.0)) - 0.5) * 0.07 * k;
 }
 // A crater is a paraboloid bowl round its impact axis, made ragged: squashed
 // into an oval along a random axis, its outline lobed and its floor uneven,
@@ -240,6 +242,10 @@ float terrainR(vec3 d, out vec4 A) {
   float belt = smoothstep(0.35, 1.6, h) + 0.45 * smoothstep(0.55, 0.72, noise(o * 0.3 + 11.0)) + 1.2 * oro;
   float peaks = ridge * min(belt, 1.3) * 0.06;
 
+  // Plains: broad stretches where the hills and peaks lie down flat.
+  float plain = smoothstep(0.5, 0.36, noise(o * 0.26 + 60.0));
+  hills *= 1.0 - 0.75 * plain;
+  peaks *= 1.0 - 0.85 * plain;
   float lift = max(hills, -0.002) * relief + peaks * relief;
 
   // Mesa country: the ground breaks into flat-topped steps.
@@ -417,7 +423,7 @@ vec3 wallShade(vec3 c, vec3 n, vec3 hp, int i) {
   if (i >= 0 && uCrC[i].y > 0.0 && biteEdge(c, i) > 0.0) {
     // Each new block lights up with a bright outline, then cools.
     float fresh = 1.0 - smoothstep(0.0, 0.05, uCrC[i].y + fillNoise(c, uCrA[i].w) - r);
-    float pop = pow(fresh, 3.0) * (0.6 + 0.4 * hash3(floor(c / max(gVx, uVox))));
+    float pop = pow(fresh, 3.0);
     col = mix(col, vec3(0.015, 0.03, 0.04), 0.5 * (1.0 - fresh))
         + vec3(0.4, 1.0, 1.0) * (blockEdge(hp, n) * fresh * 0.9 + pop * 0.12);
   }
@@ -514,7 +520,7 @@ vec3 shock(vec3 up) {
   for (int i = 0; i < NC; i++) {
     float a = uCrD[i];
     if (a < 0.0) continue;
-    float ang = acos(clamp(dot(up, uCrA[i].xyz), -1.0, 1.0));
+    float ang = acos(clamp(dot(up, normalize(uBlastP[i].xyz)), -1.0, 1.0));
     c += vec3(1.0, 0.75, 0.4) * exp(-pow((ang - a * 1.1) / (0.015 + a * 0.02), 2.0)) * exp(-a * 1.3) * 1.4;
   }
   return c;
@@ -525,13 +531,47 @@ vec3 shock(vec3 up) {
 // faintly from inside; rivets at the panel corners, vent slats on a few
 // plates, a glowing orange seam round its middle with a chase of running
 // lights, and beacons blinking at the poles.
-vec3 bomb(vec3 n, vec3 rd, float seed, float px) {
+// The bomb's own frame: spinning about a tilted axis. bombRot takes planet
+// space into it, bombUnrot back out.
+vec3 bombRot(vec3 v, float seed) {
+  float a = uClock * 2.4 + seed * 6.0, ca = cos(a), sa = sin(a);
+  v = vec3(ca * v.x + sa * v.z, v.y, -sa * v.x + ca * v.z);
+  const float ct = cos(0.35), st = sin(0.35);
+  return vec3(v.x, ct * v.y - st * v.z, st * v.y + ct * v.z);
+}
+vec3 bombUnrot(vec3 v, float seed) {
+  const float ct = cos(0.35), st = sin(0.35);
+  v = vec3(v.x, ct * v.y + st * v.z, -st * v.y + ct * v.z);
+  float a = uClock * 2.4 + seed * 6.0, ca = cos(a), sa = sin(a);
+  return vec3(ca * v.x - sa * v.z, v.y, sa * v.x + ca * v.z);
+}
+// Its body: a block with chamfered corners and bevelled edges, so it reads
+// as machined armour rather than a ball. Ray (in its frame) against 26
+// planes; returns entry t (or -1) and the face normal there.
+float bombHit(vec3 ro, vec3 rd, float s, out vec3 nIn) {
+  float tIn = -1e9, tOut = 1e9;
+  nIn = vec3(0.0, 1.0, 0.0);
+  for (int k = 0; k < 26; k++) {
+    vec3 n; float d;
+    if (k < 6) { n = vec3(0.0); n[k / 2] = (k & 1) == 0 ? 1.0 : -1.0; d = s; }
+    else if (k < 14) { int m = k - 6; n = vec3((m & 1) == 0 ? 1.0 : -1.0, (m & 2) == 0 ? 1.0 : -1.0, (m & 4) == 0 ? 1.0 : -1.0) * 0.57735; d = s * 1.3; }
+    else {
+      int m = k - 14, ax = m / 4; // edges: drop one axis, signs on the other two
+      vec2 sg = vec2((m & 1) == 0 ? 1.0 : -1.0, (m & 2) == 0 ? 1.0 : -1.0) * 0.70711;
+      n = ax == 0 ? vec3(0.0, sg) : ax == 1 ? vec3(sg.x, 0.0, sg.y) : vec3(sg, 0.0);
+      d = s * 1.3;
+    }
+    float den = dot(n, rd), num = d - dot(n, ro);
+    if (abs(den) < 1e-7) { if (num < 0.0) return -1.0; continue; }
+    float t = num / den;
+    if (den < 0.0) { if (t > tIn) { tIn = t; nIn = n; } }
+    else tOut = min(tOut, t);
+  }
+  return tIn < tOut && tIn > 0.0 ? tIn : -1.0;
+}
+
+vec3 bomb(vec3 n, vec3 q, vec3 rd, float seed, float px) {
   float T = uClock;
-  // Spin about a tilted axis.
-  float a = T * 2.4 + seed * 6.0, ca = cos(a), sa = sin(a);
-  vec3 q = vec3(ca * n.x + sa * n.z, n.y, -sa * n.x + ca * n.z);
-  float tl = 0.35, ct = cos(tl), st = sin(tl);
-  q = vec3(q.x, ct * q.y - st * q.z, st * q.y + ct * q.z);
   float lat = asin(clamp(q.y, -1.0, 1.0)), lon = atan(q.z, q.x);
 
   // Panels: latitude bands, each split into staggered plates.
@@ -611,14 +651,18 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
       float w = max(px * 1.2, BR * 0.35 * s);
       c += vec3(1.0, 0.45, 0.1) * (exp(-dist / w) * 0.5) * s * s * M.w;
     }
-    // The ball itself, and a faint orange halo round it.
-    vec2 tb = sphere(ro - Mc, rd, BR);
-    if (tb.x > 0.0 && tb.x < tStop) {
-      vec3 n = normalize(ro + rd * tb.x - Mc);
+    // The bomb itself, and a faint orange halo round it.
+    float seed = float(i) * 0.37;
+    vec2 tb = sphere(ro - Mc, rd, BR * 1.05);
+    float th = -1.0;
+    vec3 nL;
+    if (tb.x > 0.0 && tb.x < tStop) th = bombHit(bombRot(ro - Mc, seed), bombRot(rd, seed), BR * 0.78, nL);
+    if (th > 0.0 && th < tStop) {
+      vec3 hl = bombRot(ro - Mc, seed) + bombRot(rd, seed) * th;
       // Solid: it hides the planet and the trail behind it.
-      c = bomb(n, rd, float(i) * 0.37, tb.x * pxA) * M.w;
+      c = bomb(bombUnrot(nL, seed), normalize(hl), rd, seed, th * pxA) * M.w;
       gCover = max(gCover, M.w);
-      tStop = min(tStop, tb.x);
+      tStop = min(tStop, th);
     } else {
       float tc = dot(Mc - ro, rd);
       if (tc > 0.0 && tc < tStop) {
@@ -631,7 +675,7 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
   for (int i = 0; i < NC; i++) {
     float age = uCrD[i];
     if (age < 0.0) continue;
-    vec3 P = uCrA[i].xyz * 1.005;
+    vec3 P = uBlastP[i].xyz;
     float R = 0.03 + 0.16 * (1.0 - exp(-age * 4.0));
     float fade = exp(-age * 1.8);
     float tp = dot(P - ro, rd);
@@ -643,9 +687,10 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
     c += vec3(1.0, 0.8, 0.5) * exp(-pow((d - R * 1.15) / (px * 1.5), 2.0)) * fade * 0.8;
     c += vec3(1.0, 0.92, 0.8) * exp(-age * 9.0) * 0.4; // the flash
   }
-  // Workers: tiny amber wireframe diamonds with a bright centre, always a
-  // few pixels across however close you are. Each one lays a strut as it
-  // goes: a white-hot line from where it started to where it is now.
+  // Workers: small solid amber hexagons, stretched tall, crisp-edged and a
+  // few pixels across however close you are; hidden by anything solid in
+  // front. Each one lays a strut as it goes: a white-hot line from where
+  // it started to where it is now.
   for (int i = 0; i < NW; i++) {
     vec4 w = uWk[i];
     if (w.w <= 0.0) continue;
@@ -657,23 +702,30 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
       float s = clamp(den > 1e-9 ? (ee - bb * dd) / den : 1.0, 0.0, 1.0);
       vec3 q = a + ab * s;
       float t = dot(q - ro, rd);
-      if (t > 0.0 && t < tStop + 0.03) {
+      if (t > 0.0 && t < tStop + 0.004) {
         float dist = length(ro + rd * t - q), px = t * pxA;
-        float line = 1.0 - smoothstep(1.1 * px, 2.2 * px, dist);
-        c += (vec3(0.75, 1.0, 1.0) * line + vec3(0.3, 0.8, 1.0) * exp(-dist / (px * 2.5)) * 0.3) * (0.4 + 0.6 * s) * w.w;
+        float line = 1.0 - smoothstep(1.1 * px, 2.0 * px, dist);
+        c += vec3(0.75, 1.0, 1.0) * line * (0.4 + 0.6 * s) * w.w;
       }
     }
     float tw = dot(w.xyz - ro, rd);
-    if (tw <= 0.0 || tw > tStop + 0.03) continue;
+    if (tw <= 0.0 || tw > tStop + 0.004) continue;
     vec3 v = (ro + rd * tw - w.xyz) * uInvRot;
     float px = tw * pxA;
-    float l1 = abs(v.x) + abs(v.y * 0.75);
-    float ring = 1.0 - smoothstep(0.5 * px, 1.2 * px, abs(l1 - 3.5 * px));
-    float dotC = 1.0 - smoothstep(0.6 * px, 1.5 * px, length(v.xy));
-    float halo = exp(-length(v.xy) / (px * 5.0)) * 0.4;
+    // Hexagon, pointy top and bottom, 1.6 times as tall as wide.
+    vec2 h = abs(v.xy) / px;
+    h.y /= 1.6;
+    float hex = max(h.x * 0.866 + h.y * 0.5, h.y) - 3.2;
+    float body = 1.0 - smoothstep(-0.5, 0.5, hex);
+    if (body <= 0.0) continue;
+    float edge = 1.0 - smoothstep(0.6, 1.4, abs(hex + 1.0)); // a darker outline just inside
+    vec3 wc = mix(vec3(1.0, 0.72, 0.18), vec3(0.35, 0.18, 0.02), edge * 0.7);
+    wc += vec3(1.0, 0.95, 0.75) * (1.0 - smoothstep(0.5, 1.5, length(vec2(v.x, v.y - 2.0 * px)) / px)) * 0.6; // a lit eye
     // A welding spark while laying.
-    float spark = T.w * step(0.5, fract(uClock * 9.0 + float(i) * 0.37)) * exp(-length(v.xy) / (px * 2.0));
-    c += (vec3(1.0, 0.95, 0.45) * (ring + dotC) + vec3(1.0, 0.75, 0.2) * halo + vec3(1.0) * spark) * w.w;
+    wc += vec3(1.0) * T.w * step(0.5, fract(uClock * 9.0 + float(i) * 0.37)) * (1.0 - smoothstep(0.5, 1.5, length(v.xy) / px));
+    float k = body * w.w;
+    c = c * (1.0 - k) + wc * k;
+    gCover = 1.0 - (1.0 - gCover) * (1.0 - k);
   }
   return c;
 }
@@ -1004,7 +1056,7 @@ void main() {
       burn = max(burn, uCrC[i].w * (1.0 - smoothstep(0.0, W * 0.9, -biteEdge(up, i) + (noise(up * 6.0) - 0.5) * W * 0.4)));
     }
     if (burn > 0.0) {
-      float ember = smoothstep(0.66, 0.78, noise(up * 12.0 + vec3(0.0, uClock * 0.1, 0.0)));
+      float ember = smoothstep(0.6, 0.75, noise(up * 4.5 + vec3(0.0, uClock * 0.04, 0.0)));
       col = col * (1.0 - 0.6 * burn) + heatRamp(0.62) * ember * burn * 0.25;
     }
     emis += shock(up);
