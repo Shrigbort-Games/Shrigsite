@@ -252,18 +252,13 @@ float cloudDensity(vec3 d, float lat) {
 // colour and opacity.
 // The shell sits above TERRAIN_TOP's knee and well over the highest peak.
 const float CLOUD_LO = 1.08, CLOUD_HI = 1.15;
-vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
-  vec2 tOut = sphere(ro, rd, CLOUD_HI);
-  if (tOut.x < 0.0) return vec4(0.0);
-  vec2 tIn = sphere(ro, rd, CLOUD_LO);
-  float t0 = tOut.x, t1 = min(tLimit, tIn.x > 0.0 ? tIn.x : tOut.y);
-  if (t1 <= t0) return vec4(0.0);
+// March one stretch [t0, t1] of a ray through the cloud shell.
+void cloudSeg(vec3 ro, vec3 rd, float t0, float t1, inout vec3 acc, inout float T) {
+  if (t1 <= t0 || T < 0.04) return;
   const int STEPS = 28;
   float dt = (t1 - t0) / float(STEPS);
   float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float cv = uVox * 2.2;
-  vec3 acc = vec3(0.0);
-  float T = 1.0;
   for (int i = 0; i < STEPS; i++) {
     vec3 p = ro + rd * (t0 + (float(i) + jit) * dt);
     vec3 q = (floor(p / cv) + 0.5) * cv;
@@ -286,8 +281,26 @@ vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
     float lit = (0.35 + 0.65 * max(dot(dir, uSun), 0.0)) * mix(0.6, 1.05, hf);
     acc += T * a * vec3(lit);
     T *= 1.0 - a;
-    if (T < 0.04) break;
+    if (T < 0.04) return;
   }
+}
+
+vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
+  vec2 tOut = sphere(ro, rd, CLOUD_HI);
+  if (tOut.x < 0.0) return vec4(0.0);
+  vec2 tIn = sphere(ro, rd, CLOUD_LO);
+  vec3 acc = vec3(0.0);
+  float T = 1.0;
+  if (tIn.x > 0.0) {
+    // Through the shell's near side, under the cloud base, and (if nothing
+    // stops the ray down there) up through its far side: rays skimming the
+    // limb see the clouds beyond it instead of a clear ring.
+    cloudSeg(ro, rd, tOut.x, min(tLimit, tIn.x), acc, T);
+    cloudSeg(ro, rd, tIn.y, min(tLimit, tOut.y), acc, T);
+  } else {
+    cloudSeg(ro, rd, tOut.x, min(tLimit, tOut.y), acc, T);
+  }
+  if (T > 0.999) return vec4(0.0);
   // Grazing rays past the limb cross a long slab of cloud: thin them out
   // toward the shell's top so the silhouette fades instead of cutting off.
   float b = dot(ro, rd);
