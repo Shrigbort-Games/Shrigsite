@@ -340,6 +340,49 @@ vec3 gradeOut(vec3 c) {
   return max(grade(c) - floor0 * (1.0 - k), 0.0);
 }
 
+// ---- Vector style -------------------------------------------------------
+// The planet is drawn like a 70s vector display: a near-black solid body,
+// height contours running through the spectrum, faint cyan block edges for
+// volume, a bright coastline, clouds as a drifting dot screen.
+
+// Deep sea blue -> teal -> green -> yellow -> orange -> red peaks.
+vec3 spectrum(float t) {
+  const vec3 s0 = vec3(0.16, 0.32, 1.0), s1 = vec3(0.05, 0.85, 0.85), s2 = vec3(0.3, 1.0, 0.35),
+             s3 = vec3(1.0, 0.92, 0.2), s4 = vec3(1.0, 0.5, 0.08), s5 = vec3(1.0, 0.14, 0.12);
+  t = clamp(t, 0.0, 1.0) * 5.0;
+  return t < 1.0 ? mix(s0, s1, t) : t < 2.0 ? mix(s1, s2, t - 1.0) : t < 3.0 ? mix(s2, s3, t - 2.0)
+       : t < 4.0 ? mix(s3, s4, t - 3.0) : mix(s4, s5, t - 4.0);
+}
+
+// An isoline of v every spacing, about widthPx pixels wide, with a soft
+// halo so lines glow a little like phosphor.
+float isoLine(float v, float spacing, float widthPx) {
+  float x = v / spacing;
+  float fw = max(fwidth(x), 1e-5);
+  if (fw > 0.45) return 0.0; // lines closer than ~2 px: leave them out, not moire
+  float d = abs(fract(x + 0.5) - 0.5) / fw;
+  return 1.0 - smoothstep(widthPx * 0.5, widthPx * 0.5 + 1.0, d) + 0.07 * exp(-d / 2.0);
+}
+
+// Clouds as a dot screen on a sphere of radius |p|: one dot per lattice
+// cell (jittered, pulled onto the sphere), lit where cover is thick enough.
+float cloudDots(vec3 p, float cov) {
+  const float S = 0.026;
+  float rp = length(p);
+  vec3 b = floor(p / S - 0.5);
+  float pix = length(fwidth(p));
+  float rad = pix * 0.55;
+  float m = 0.0;
+  for (int i = 0; i < 8; i++) {
+    vec3 c = b + vec3(float(i & 1), float((i >> 1) & 1), float(i >> 2));
+    if (hash3(c + 7.3) > cov) continue;
+    vec3 cp = normalize((c + 0.5 + (hash33(c) - 0.5) * 0.7) * S) * rp;
+    float d = length(p - cp);
+    m = max(m, 1.0 - smoothstep(rad, rad + pix * 1.2, d));
+  }
+  return m;
+}
+
 void main() {
   vec2 p = vUv - uOffset;
   p.x *= uAspect;
@@ -359,7 +402,9 @@ void main() {
   // The glow is the sky beyond the limb: peaks and clouds that stand out
   // past the edge block it (added on top, it cut a bright arc across them
   // where the ray's closest approach crosses the surface).
-  vec3 glow = dmin > 1.0 ? vec3(0.32, 0.58, 1.0) * exp(-(dmin - 1.0) / 0.055) * (0.15 + 0.85 * sunSide) * 0.9 : vec3(0.0);
+  // Vector style: one thin cyan line just off the surface, a faint halo.
+  vec3 glow = dmin > 1.0 ? vec3(0.2, 0.85, 1.0) * (exp(-pow((dmin - 1.018) / 0.0035, 2.0)) * 0.9 + exp(-(dmin - 1.0) / 0.035) * 0.1)
+                           * (0.3 + 0.7 * sunSide) : vec3(0.0);
 
   if (tOuter.x < 0.0) { outColor = vec4(gradeOut(glow), 1.0); return; }
 
@@ -370,7 +415,7 @@ void main() {
   bool hit = false;
   vec3 hitN = vec3(0.0), hitC = vec3(0.0);
   vec4 hitA = vec4(0.0);
-  float hitDepth = 0.0;
+  float hitDepth = 0.0, hitT = 0.0;
 
   if (tShell.x > 0.0) {
     float t = tShell.x + 1e-4;
@@ -388,7 +433,7 @@ void main() {
       vec4 A;
       float sR = surfaceR(c / r, A);
       if (r < sR && r > 1.0) {
-        hit = true; hitC = c; hitA = A; hitDepth = sR - r;
+        hit = true; hitC = c; hitA = A; hitDepth = sR - r; hitT = t;
         hitN = dot(lastAxis, lastAxis) > 0.0 ? -stp * lastAxis : normalize(c);
         break;
       }
@@ -479,6 +524,33 @@ void main() {
     // High ground catches more light, so ranges stand out.
     float alt = smoothstep(1.0, 1.06, length(hitC));
     col = base * light * ao * side * mix(1.15 + 0.45 * alt, 1.0, snow);
+    // Vector style: the lit colour above only tints the fill in plate view.
+    {
+      vec3 hp = ro + rd * hitT;
+      vec3 hd = normalize(hp);
+      float dayV = smoothstep(-0.12, 0.25, dot(hd, uSun));
+      float vis = mix(0.2, 1.0, dayV);
+      // Contours follow the broad landform (the sim's height with the
+      // coastline roughening), not every hill and tree, so they read as a
+      // clean topographic map.
+      vec2 huv = atlasUV(hd);
+      vec3 ho = normalize(simC(huv).xyz + hd * 1e-4);
+      float hs = simA(huv).r + (noise(ho * 0.55) - 0.5) * 0.9 + (noise(ho * 1.6) - 0.5) * 0.45;
+      // Sim heights: lowlands ~0.5, most ranges ~3, peaks past 4.
+      float hn = clamp(hs / 4.4, 0.0, 1.0);
+      vec3 lc = spectrum(0.4 + 0.6 * hn * hn * (3.0 - 2.0 * hn));
+      float iso = isoLine(hs, 0.25, 1.0);
+      float major = isoLine(hs, 1.0, 1.5);
+      // Block edges on the face the ray entered.
+      vec3 fv = fract(hp / uVox), ev = min(fv, 1.0 - fv), an = abs(hitN);
+      float eMin = an.x > 0.5 ? min(ev.y, ev.z) : an.y > 0.5 ? min(ev.x, ev.z) : min(ev.x, ev.y);
+      float pxV = length(fwidth(hp / uVox));
+      float edge = (1.0 - smoothstep(pxV * 0.5, pxV * 1.5, eMin)) * (1.0 - smoothstep(0.12, 0.4, pxV));
+      float top = abs(dot(hitN, hd));
+      vec3 fill = vec3(0.02, 0.026, 0.034) * mix(0.55, 1.0, top) * (0.45 + 0.55 * dayV);
+      if (uPlates > 0.5) fill += base * 0.07;
+      col = fill + (lc * max(iso * 0.32, major * 0.75) + vec3(0.25, 0.85, 1.0) * edge * 0.14) * vis;
+    }
     surfP = hitC;
   } else if (tSea.x > 0.0) {
     vec3 sp = ro + rd * tSea.x;
@@ -535,6 +607,20 @@ void main() {
     float fres = pow(1.0 - max(dot(up, -rd), 0.0), 4.0);
     vec3 ice = vec3(0.85, 0.9, 0.95);
     col = mix(water, ice, seaIce) * (diff * 0.9 + 0.1) + spec + fres * vec3(0.25, 0.45, 0.8) * 0.5 * (0.2 + diff);
+    // Vector style: dark water, depth contours, a bright coastline.
+    {
+      vec2 puv = atlasUV(up);
+      vec3 po = normalize(simC(puv).xyz + up * 1e-4);
+      float hS = simA(puv).r + (noise(po * 0.55) - 0.5) * 0.9 + (noise(po * 1.6) - 0.5) * 0.45;
+      float dayV = smoothstep(-0.12, 0.25, dot(up, uSun));
+      float vis = mix(0.2, 1.0, dayV);
+      float iso = isoLine(hS, 0.6, 1.0);
+      float coast = isoLine(hS, 1000.0, 1.6) * step(abs(hS), 0.5);
+      vec3 lc = spectrum(0.32 * (1.0 - clamp(-hS / 4.5, 0.0, 1.0)));
+      vec3 fill = vec3(0.004, 0.009, 0.02) * (0.4 + 0.6 * dayV) + spec * 0.25;
+      if (uPlates > 0.5) fill += water * 0.08;
+      col = fill + (lc * iso * 0.22 + vec3(0.75, 1.0, 1.0) * coast * 0.9) * vis;
+    }
     col *= 1.0 - lava;
     emis = lavaC * lava;
     surfP = sp;
@@ -542,16 +628,11 @@ void main() {
 
   if (hit || tSea.x > 0.0) {
     vec3 up = normalize(surfP);
-    // Cloud shadow on the ground.
-    float lat = asin(clamp(up.y, -1.0, 1.0));
-    col *= 1.0 - 0.3 * uClouds * cloudDensity(normalize(up + uSun * 0.02), lat);
-    // Atmosphere, as seen from orbit: a thin blue in-scatter over the whole
-    // lit disk that thickens toward the limb, softening contrast with depth.
+    // Vector style: only a faint cyan rim where the surface turns away.
     float mu = max(dot(up, -rd), 0.0);
     float sunUp = max(dot(up, uSun), 0.0);
-    vec3 skyC = vec3(0.3, 0.5, 0.95) * (0.12 + 0.88 * sunUp);
-    float hz = 0.14 + 0.6 * pow(1.0 - mu, 2.2);
-    col = col * (1.0 - hz * 0.55) + skyC * hz * 0.5;
+    float hz = pow(1.0 - mu, 5.0);
+    col = col * (1.0 - hz * 0.5) + vec3(0.1, 0.45, 0.6) * hz * 0.12 * (0.3 + 0.7 * sunUp);
     col += emis;
   }
 
@@ -559,8 +640,20 @@ void main() {
   float tHit = 1e9;
   if (hit) tHit = length(hitC - ro);
   else if (tSea.x > 0.0) tHit = tSea.x;
-  vec4 cl = uClouds > 0.5 ? traceClouds(ro, rd, tHit) : vec4(0.0);
-  col = col * (1.0 - cl.a) + cl.rgb + glow * (hit ? 0.0 : 1.0 - cl.a);
+  // Clouds: a dot screen on a sphere above the peaks, drifting with the
+  // weather.
+  float dots = 0.0;
+  if (uClouds > 0.5) {
+    vec2 tc = sphere(ro, rd, 1.112);
+    if (tc.x > 0.0 && tc.x < tHit) {
+      vec3 cp = ro + rd * tc.x;
+      vec3 cd = normalize(cp);
+      float cov = cloudDensity(cd, asin(clamp(cd.y, -1.0, 1.0)));
+      float dayC = smoothstep(-0.15, 0.25, dot(cd, uSun));
+      dots = cloudDots(cp, cov * 0.5) * mix(0.15, 0.6, dayC) * smoothstep(0.05, 0.4, dot(cd, -rd));
+    }
+  }
+  col = col * (1.0 - 0.7 * dots) + vec3(0.92, 0.96, 1.0) * dots + glow * (hit ? 0.0 : 1.0);
 
   outColor = vec4(gradeOut(col), 1.0);
 }`;

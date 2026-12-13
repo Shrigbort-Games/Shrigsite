@@ -40,7 +40,7 @@
     .hero.world-fallback canvas { display: none; }
     .hero.world-fallback .world-poster { display: block !important; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .7; }
     .hero.world-fallback .world-bar { display: none; }
-    .hero-text { position: relative; padding-top: 18vh; pointer-events: none; }
+    .hero-text { position: relative; padding-top: clamp(28px, 6vh, 64px); pointer-events: none; }
     .world-bar { position: absolute; left: 0; right: 0; bottom: 28px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; letter-spacing: 0.15em; text-transform: uppercase; }
     .clock { font-family: var(--pixel); font-size: 12px; letter-spacing: 0.05em; font-variant-numeric: tabular-nums; color: #fff; text-shadow: 2px 2px 0 #000, 0 0 8px #000, 0 0 14px rgba(0, 0, 0, .8); }
     .bar-right { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
@@ -106,35 +106,84 @@
     @media (max-width: 480px) { .mark { letter-spacing: 0.02em; line-height: 1.4; } .card .body { padding: 16px 18px 20px; } }
     @media (prefers-reduced-motion: reduce) { .card, .card img { transition: none; } }
 
-    footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--muted); font-size: 16px; }
-    footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+    footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--muted); font-size: 20px; }
+    footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
 
     /* The email, with a copy key to its left (copy.js). */
-    .email-chip { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+    .email-chip { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
     .email-chip[hidden] { display: none; }
     .email-chip .addr { user-select: all; color: var(--text); overflow-wrap: anywhere; }
     .email-chip .copy {
-      flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; cursor: pointer;
+      flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; cursor: pointer;
       background: #000; color: var(--text); border: 2px solid var(--text);
     }
-    .email-chip .copy svg { width: 16px; height: 16px; fill: currentColor; shape-rendering: crispEdges; }
+    .email-chip .copy svg { width: 12px; height: 12px; fill: currentColor; shape-rendering: crispEdges; }
     .email-chip .copy:hover, .email-chip .copy:focus-visible { background: var(--text); color: #000; outline: none; }
     .email-chip .copy.copied { background: var(--text); color: #000; }
+
+    /* ---- Vector style: black, thin orange frames, cyan keys, a dot-matrix
+       readout of the live sim. ---- */
+    :root { --cyan: #46dcff; --amber: #ff8a1f; --vline: #ff8a1f66; }
+    .readout { display: grid; gap: 3px; font-family: var(--pixel); font-size: 9px; line-height: 1.25; letter-spacing: 0.08em; text-transform: uppercase;
+      padding: 10px 12px; border: 1px solid var(--vline); background: rgba(0, 0, 0, .55);
+      -webkit-mask: radial-gradient(circle, #000 62%, transparent 66%) 0 0 / 2px 2px; mask: radial-gradient(circle, #000 62%, transparent 66%) 0 0 / 2px 2px;
+      animation: readout-flicker 7s steps(1) infinite; }
+    .readout .r { display: flex; gap: 10px; white-space: pre; }
+    .readout b { font-weight: 400; min-width: 7ch; color: var(--amber); }
+    .readout i { font-style: normal; letter-spacing: -0.12em; }
+    .readout i.off { opacity: .18; }
+    .readout .c1 { color: #fff3c4; } .readout .c2 { color: #46dcff; } .readout .c3 { color: #6dff7a; }
+    .readout .c4 { color: #e8f6ff; } .readout .c5 { color: #ffd23f; } .readout .c6 { color: #ff4f3a; }
+    @keyframes readout-flicker { 0%, 96%, 100% { opacity: 1; } 97% { opacity: .7; } 98% { opacity: .95; } }
+    @media (prefers-reduced-motion: reduce) { .readout { animation: none; } }
+    .world-bar { align-items: flex-end; }
+    .clock { display: none; }
+    .key, .speeds button { color: var(--cyan); border-color: var(--cyan); box-shadow: 3px 3px 0 #0b3540; text-shadow: 0 0 6px rgba(70, 220, 255, .35); }
+    .icon svg { filter: drop-shadow(0 0 3px rgba(70, 220, 255, .4)); }
+    .key:hover, .speeds button:hover { color: #c8f4ff; border-color: #c8f4ff; }
+    .key:active, .speeds button:active { box-shadow: 1px 1px 0 #0b3540; }
+    .key[aria-pressed="true"], .speeds button[aria-pressed="true"] { color: #000; border-color: var(--cyan); background: var(--cyan) repeating-linear-gradient(0deg, rgba(0, 0, 0, .12) 0 1px, transparent 1px 3px); box-shadow: 0 0 12px rgba(70, 220, 255, .35); }
+    .key:focus-visible, .speeds button:focus-visible { outline-color: var(--cyan); }
+    .card { border-color: var(--vline); }
+    .card:hover, .card:focus-within { border-color: var(--amber); box-shadow: 0 0 18px rgba(255, 138, 31, .12); }
+    .card img { border-bottom-color: var(--vline); }
+    .meta, .label { color: var(--amber); }
+    footer { border-top-color: var(--vline); }
+    .email-chip .copy { color: var(--cyan); border-color: var(--cyan); }
+    .email-chip .copy:hover, .email-chip .copy:focus-visible, .email-chip .copy.copied { background: var(--cyan); color: #000; }
+
+    /* ---- Side instruments: decoration only. Glyph rain and made-up
+       readouts in the same dot-matrix look, down both edges of the hero. ---- */
+    .side { position: absolute; top: 0; bottom: 0; width: clamp(120px, 12vw, 200px); pointer-events: none;
+      display: flex; flex-direction: column; justify-content: space-evenly; gap: 18px; padding: 48px 20px 110px;
+      -webkit-mask: linear-gradient(transparent, #000 10%, #000 88%, transparent); mask: linear-gradient(transparent, #000 10%, #000 88%, transparent); }
+    .side-l { left: 0; align-items: flex-start; }
+    .side-r { right: 0; align-items: flex-end; }
+    .side canvas.rain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55 !important; cursor: default; touch-action: auto;
+      -webkit-mask: radial-gradient(circle, #000 62%, transparent 66%) 0 0 / 2px 2px; mask: radial-gradient(circle, #000 62%, transparent 66%) 0 0 / 2px 2px; }
+    .side .readout { position: relative; font-size: 7px; padding: 8px 9px; gap: 4px; }
+    .side .readout b { min-width: 5ch; }
+    .side .readout { max-width: 100%; overflow: hidden; }
+    .side .readout .r { gap: 6px; }
+    .side .tick { position: relative; font-family: var(--pixel); font-size: 7px; letter-spacing: .1em; color: var(--vline); white-space: pre; line-height: 1.6; }
+    @media (max-width: 1240px) { .side { display: none; } }
   </style>
 </head>
 <body>
   <header class="hero" data-world>
     <canvas aria-label="A voxel planet whose continents drift, ice comes and goes, and life spreads as time passes. Drag to turn it."></canvas>
     <img class="world-poster" data-src="/assets/world-poster.jpg" alt="">
+    <div class="side side-l" aria-hidden="true"></div>
+    <div class="side side-r" aria-hidden="true"></div>
     <div class="wrap hero-text">
       <h1 class="mark">Shrigbort Studios</h1>
       <p class="about">We make games</p>
     </div>
     <div class="wrap world-bar">
+      <div class="readout" data-world-readout aria-hidden="true"></div>
       <span class="clock" data-world-clock aria-live="off">—</span>
       <span class="bar-right">
       <button type="button" class="key icon" data-world-clouds aria-pressed="true" aria-label="Clouds" title="Show or hide the clouds"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h4v1h1v1h1v2h1v1h1v1h1v3h-1v1H2v-1H1V9h1V8h2V5h1V4h1z"/></svg></button>
-      <button type="button" class="key icon" data-world-colour aria-pressed="false" aria-label="Full colour" title="Full colour: turn off the green tint"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5 2h6v1h2v1h1v1h1v5h-1v1h-3v1h-1v2h-1v1H5v-1H3v-1H2v-1H1V5h1V4h1V3h2zM4 6h2v2H4zM7 4h2v2H7zM11 6h2v2h-2zM5 10h2v2H5z"/></svg></button>
       <button type="button" class="key icon" data-world-plates aria-pressed="false" aria-label="Plates" title="Plate tectonics heat map"><svg viewBox="0 0 16 16" aria-hidden="true"><defs><mask id="plate-cut"><rect width="16" height="16" fill="#fff"/><path d="M0 10.5 C5 7 10 11.5 16 6" stroke="#000" stroke-width="2.6" fill="none"/></mask></defs><circle cx="8" cy="8" r="7" mask="url(#plate-cut)"/></svg></button>
       <button type="button" class="key icon recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5 3h6v2h3v8H2V5h3zM8 6.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z"/></svg></button>
       <span class="speeds" role="group" aria-label="Timescale">
@@ -172,6 +221,120 @@
   </footer>
   <script type="module" src="/copy.js"></script>
   <script>document.getElementById("year").textContent = new Date().getFullYear();</script>
+  <script type="module">
+    // Side instruments: glyph rain and readouts that mean nothing, for looks.
+    const G = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*+=<>/:;";
+    const pick = (str) => str[Math.floor(Math.random() * str.length)];
+    const word = (n) => Array.from({ length: n }, () => pick(G)).join("");
+    const num = (n) => Array.from({ length: n }, () => pick("0123456789ABCDEF")).join("");
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const cells = (k, n) => `<i class="on">${"▮".repeat(k)}</i><i class="off">${"▮".repeat(n - k)}</i>`;
+
+    function block(rows) {
+      const el = document.createElement("div");
+      el.className = "readout";
+      const spec = Array.from({ length: rows }, (_, i) => ({ k: word(3 + (i % 3)), c: "c" + (1 + Math.floor(Math.random() * 6)), bar: Math.random() < .5, f: Math.random() }));
+      const draw = () => {
+        el.innerHTML = spec.map((r) => `<span class="r ${r.c}"><b>${r.k}</b>${num(4)}${r.bar ? " " + cells(Math.round(r.f * 4), 4) : ""}</span>`).join("");
+      };
+      const tick = () => { spec.forEach((r) => { r.f = Math.min(1, Math.max(0, r.f + (Math.random() - .5) * .3)); }); draw(); };
+      draw();
+      return { el, tick };
+    }
+    function ticks() {
+      const el = document.createElement("div");
+      el.className = "tick";
+      const draw = () => { el.textContent = Array.from({ length: 4 }, (_, i) => `${i % 2 ? "+--" : "|--"} ${word(2)}.${num(3)}`).join("\n"); };
+      draw();
+      return { el, tick: draw };
+    }
+
+    // A field of glyphs drifting sideways (outward), each fading in and out
+    // on smooth value noise, like a slow audio visualizer of static. A
+    // glyph only changes letter while it is invisible.
+    const hash = (x, y, z) => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
+    const sm = (t) => t * t * (3 - 2 * t);
+    function noise(x, y, z) {
+      const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+      const xf = sm(x - xi), yf = sm(y - yi), zf = sm(z - zi);
+      const at = (k) => {
+        const a = hash(xi, yi, k), b = hash(xi + 1, yi, k), c = hash(xi, yi + 1, k), d = hash(xi + 1, yi + 1, k);
+        return (a + (b - a) * xf) + ((c + (d - c) * xf) - (a + (b - a) * xf)) * yf;
+      };
+      return at(zi) + (at(zi + 1) - at(zi)) * zf;
+    }
+    // Streams of glyphs running sideways, one per row, like rain turned on
+    // its side. Each stream is solid end to end; its glyphs swell and dim
+    // on slow noise, all at the same easy pace, and swap letters now and then.
+    function field(side, dir) {
+      const cv = document.createElement("canvas");
+      cv.className = "rain";
+      side.prepend(cv);
+      const ctx = cv.getContext("2d");
+      const CELL = 11;
+      let rows = [], w = 0, h = 0, prev = 0;
+      const stream = (r, fresh) => {
+        const len = 3 + Math.floor(Math.random() * 12);
+        const tone = Math.random();
+        return {
+          y: r * CELL + 9, len, v: 10 + Math.random() * 16,   // px per second
+          x: fresh ? Math.random() * w : -len * CELL - Math.random() * w * 1.5,
+          color: tone < .08 ? "#e8f6ff" : tone < .35 ? "#46dcff" : "#ff8a1f",
+          g: Array.from({ length: len }, () => pick(G)), seed: Math.floor(Math.random() * 1e6),
+        };
+      };
+      const size = () => {
+        const r = side.getBoundingClientRect();
+        if (r.width === w && r.height === h) return;
+        w = r.width; h = r.height;
+        cv.width = Math.round(w); cv.height = Math.round(h);
+        rows = Array.from({ length: Math.floor(h / CELL) }, (_, i) => Math.random() < .6 ? stream(i, true) : null);
+      };
+      return (t) => {
+        size();
+        const s = t / 1000, dt = Math.min(.1, prev ? s - prev : 0);
+        prev = s;
+        ctx.clearRect(0, 0, w, h);
+        ctx.font = `8px "Press Start 2P", monospace`;
+        rows.forEach((st, i) => {
+          if (!st) { if (Math.random() < .004) rows[i] = stream(i, false); return; }
+          st.x += st.v * dt;                            // distance travelled, outward
+          if (st.x > w + st.len * CELL) { rows[i] = Math.random() < .7 ? stream(i, false) : null; return; }
+          ctx.fillStyle = st.color;
+          for (let k = 0; k < st.len; k++) {
+            const d = st.x - k * CELL;                  // head first, in the travel direction
+            if (d < -CELL || d > w + CELL) continue;
+            if (Math.random() < dt * .4) st.g[k] = pick(G);
+            ctx.globalAlpha = .25 + .75 * noise(k * .6, st.seed % 9973, s * .35);
+            ctx.fillText(st.g[k], dir > 0 ? d : w - d - CELL, st.y);
+          }
+        });
+        ctx.globalAlpha = 1;
+      };
+    }
+
+    const parts = [];
+    const steps = [];
+    for (const [sel, layout] of [[".side-l", [ticks, () => block(4), () => block(3)]], [".side-r", [() => block(3), ticks, () => block(5)]]]) {
+      const side = document.querySelector(sel);
+      if (getComputedStyle(side).display === "none" && innerWidth < 600) continue;
+      steps.push(field(side, sel === ".side-l" ? -1 : 1));
+      for (const make of layout) { const p = make(); side.append(p.el); parts.push(p); }
+    }
+    document.fonts.ready.then(() => {
+      steps.forEach((s) => s(performance.now()));
+      if (still) return;
+      let last = 0, n = 0;
+      const loop = (t) => {
+        requestAnimationFrame(loop);
+        if (t - last < 33 || document.hidden) return;
+        last = t;
+        steps.forEach((s) => s(t));
+        if (++n % 45 === 0) parts[Math.floor(Math.random() * parts.length)]?.tick();
+      };
+      requestAnimationFrame(loop);
+    });
+  </script>
   <script type="module">
     import { mountWorld } from "/world/main.js";
     try { mountWorld(document.querySelector("[data-world]")); }

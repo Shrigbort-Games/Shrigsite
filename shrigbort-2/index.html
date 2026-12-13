@@ -104,7 +104,7 @@
     /* the fight log: the game's own story pane, scrolled inside its frame */
     .log-view { margin-top: 32px; border: 0; background: none; } /* full width, like the world map */
     /* A screenshot of the full game screen. */
-    .shot { margin-top: 32px; }
+    .shot { margin-top: 32px; border: 0; background: none; }
     .shot img { width: 100%; height: auto; }
     .log-frame { display: block; width: 100%; height: min(600px, 75vh); border: 0; background: #000; }
 
@@ -195,10 +195,9 @@
         <iframe class="log-frame" src="/game/log.html" loading="lazy"
                 title="A fight from a real playthrough, as the game's log shows it: the Clockwork Chamber, Penddu Keep."></iframe>
       </figure>
-      <figure class="wrap shot">
+      <figure class="shot">
         <img src="/assets/gameplay.jpg" width="2400" height="1551" loading="lazy" decoding="async"
              alt="The full game screen: character sheet and abilities on the left, the story log in the middle, equipment and a 3D map of the hamlet of Skosbise on the right.">
-        <figcaption>The whole screen mid-playthrough: a night's rest in the Central Mystwood, then on into Skosbise.</figcaption>
       </figure>
     </section>
 

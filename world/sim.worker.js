@@ -22,6 +22,7 @@ function post() {
   postMessage({
     type: "frame", a, b, c, d, N: s.g.N, step: s.step, years: s.step * YEARS_PER_STEP,
     sea: s.sea, iceFrac: s.iceFrac, seaIceFrac: s.seaIceFrac, landFrac: s.landFrac, rate,
+    plates: s.plates.filter(Boolean).length, riftAt: s.riftAt ?? null,
   }, [a.buffer, b.buffer, c.buffer, d.buffer]);
   lastPost = performance.now();
   dirty = false;

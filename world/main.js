@@ -40,6 +40,7 @@ export function mountWorld(root) {
     if (m.type !== "frame") return;
     renderer.upload(m);
     stats = m;
+    if (readout) readout.innerHTML = readoutHTML(m);
     worker.postMessage({ type: "return", a: m.a, b: m.b, c: m.c, d: m.d }, [m.a.buffer, m.b.buffer, m.c.buffer, m.d.buffer]);
     if (!revealAt) revealAt = performance.now();
     root.classList.add("world-ready");
@@ -48,6 +49,7 @@ export function mountWorld(root) {
   // Timescale buttons.
   const buttons = [...root.querySelectorAll("[data-world-speed]")];
   const clock = root.querySelector("[data-world-clock]");
+  const readout = root.querySelector("[data-world-readout]");
   // Two buttons: play/pause, and a fast-forward that cycles 1x -> 4x -> 16x
   // and back, showing one, two or three triangles.
   const CYCLE = ["1", "4", "16"];
@@ -98,14 +100,8 @@ export function mountWorld(root) {
 
   // How far the planet is washed toward the aquamarine phosphor
   // (0 = true colour, 1 = pure phosphor).
-  const mono = 0.72;
-  // The palette key drops the wash for true colour.
-  let fullColour = false;
-  const colourBtn = root.querySelector("[data-world-colour]");
-  colourBtn?.addEventListener("click", () => {
-    fullColour = !fullColour;
-    colourBtn.setAttribute("aria-pressed", String(fullColour));
-  });
+  // The vector style draws its own colours: no phosphor wash.
+  const mono = 0;
 
   // Rotation: one-finger / mouse drag with inertia; pinch (two fingers, or
   // a trackpad pinch) zooms. Slow spin when left alone.
@@ -223,7 +219,7 @@ export function mountWorld(root) {
       const lens = 0.526 / ((wide ? 0.62 : Math.min(0.5, 0.72 * aspect)) * zoom);
       const centre = 1 - Math.min(1, (zoom - 1) / 1.2);
       renderer.draw({
-        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: clouds && !plates, plates, mono: plates || fullColour ? 0 : mono,
+        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: clouds && !plates, plates, mono,
         invRot: R.flat(), sun, offset: wide ? [0.34 * centre, 0] : [0, -0.12 * centre],
       });
     }
@@ -288,6 +284,26 @@ function mulT(R, v) {
 
 function norm(v) { const l = Math.hypot(...v); return v.map((x) => x / l); }
 function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+
+// The live readout under the planet: a few real numbers from the sim, set
+// as a dot-matrix panel. Each value gets a little bar of cells.
+const pad = (v, n) => String(v).padStart(n, "0");
+const bar = (f, n = 10) => {
+  const k = Math.round(Math.max(0, Math.min(1, f)) * n);
+  return `<i class="on">${"▮".repeat(k)}</i><i class="off">${"▮".repeat(n - k)}</i>`;
+};
+function readoutHTML(m) {
+  const myr = Math.round(m.years / 1e6);
+  const sea = Math.round(m.sea * 1000);
+  const rift = m.riftAt == null ? "----" : pad(Math.max(0, m.step - m.riftAt), 4);
+  const row = (k, v, b, c) => `<span class="r ${c}"><b>${k}</b>${v}${b ?? ""}</span>`;
+  return row("AGE", `${pad(myr, 5)} MYR`, "", "c1")
+    + row("SEA", `${sea >= 0 ? "+" : "-"}${pad(Math.abs(sea), 4)} M `, bar(0.5 + m.sea * 2), "c2")
+    + row("LAND", `${pad((m.landFrac * 100).toFixed(1), 4)} % `, bar(m.landFrac * 2), "c3")
+    + row("ICE", `${pad((m.iceFrac * 100).toFixed(1), 4)} % `, bar(m.iceFrac * 4), "c4")
+    + row("PLATES", `${pad(m.plates ?? 0, 2)}`, "", "c5")
+    + row("RIFT", `T-${rift} MYR`, "", "c6");
+}
 
 export function formatYears(y) {
   if (y >= 1e9) return `${(y / 1e9).toFixed(2)} billion years`;
