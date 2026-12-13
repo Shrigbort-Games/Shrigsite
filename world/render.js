@@ -17,7 +17,7 @@ export function createRenderer(canvas) {
   const U = {};
   for (const n of ["uA0", "uA1", "uB0", "uB1", "uC0", "uC1", "uNoise", "uMix", "uN", "uVox", "uMaxR", "uTime",
     "uAspect", "uZoom", "uSteps", "uInvRot", "uSun", "uOffset", "uD0", "uD1", "uPlates", "uMono", "uLandTop",
-    "uCrA", "uCrB", "uCrC", "uCrD", "uMisA", "uMisB", "uWk", "uHole", "uPix", "uClock"]) U[n] = gl.getUniformLocation(prog, n);
+    "uCrA", "uCrB", "uCrC", "uCrD", "uMisA", "uMisB", "uWk", "uHole", "uPix", "uClock", "uScafH"]) U[n] = gl.getUniformLocation(prog, n);
 
   // Textures: units 0..3 are the atlases (A0, B0, A1, B1 by slot), 4 is noise,
   // 5..6 crust coords, 7..8 the plate view.
@@ -27,6 +27,11 @@ export function createRenderer(canvas) {
   let cur = 0; // tex[cur*2], tex[cur*2+1] hold the newest atlases
   let N = 0, maxR = 1.11, blendStart = 0, blendDur = 150, haveFrames = 0;
   const noise = makeNoise(gl);
+  // Scaffold heights per lattice column, 24×24 per crater (strike.js).
+  const scafTex = gl.createTexture();
+  let scafW = 0;
+  gl.bindTexture(gl.TEXTURE_2D, scafTex);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
 
   function upload(frame) {
     const W = 3 * (frame.N + 2), H = 2 * (frame.N + 2); // bordered faces, see grid.js
@@ -87,6 +92,11 @@ export function createRenderer(canvas) {
       gl.uniform4fv(U.uMisA, k.misA); gl.uniform4fv(U.uMisB, k.misB);
       gl.uniform4fv(U.uWk, k.wk); if (U.uHole) gl.uniform4fv(U.uHole, k.hole);
       gl.uniform1f(U.uClock, k.clock);
+      gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, scafTex);
+      const w = k.scafH.length / 24;
+      if (w !== scafW) { scafW = w; gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, w, 24, 0, gl.RED, gl.FLOAT, k.scafH); }
+      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, 24, gl.RED, gl.FLOAT, k.scafH);
+      gl.uniform1i(U.uScafH, 9);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

@@ -20,8 +20,8 @@ const DEPTH_PER = 0.15;                // how deep one missile digs (planet radi
 const MAX_DEPTH = 0.8;                 // past the core's top (1 - 0.34)
 const FLIGHT = 1.1;                    // seconds from launch to impact
 const DIG = 0.45;                      // seconds the blast takes to open the crater
-const AIM = 0.25;                      // radians off the planet's face a missile may land
-const SCAF = 0.02;                     // scaffold lattice spacing (shaders.js SCAF)
+const AIM = 0.08;                      // spread of the aim: one standard deviation, in radians off the planet's face
+const SCAF = 0.04;                     // scaffold lattice spacing (shaders.js SCAF)
 const WALK = 0.07;                     // worker speed, planet radii per second
 
 const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
@@ -71,8 +71,15 @@ export function createStrike() {
     if (!canLaunch()) return false;
     const face = mulT(R, [0, 0, 1]);
     const [t1, t2] = frame3(face);
-    const ang = AIM * Math.pow(Math.random(), 1.5); // bunched toward the middle
-    missiles.push({ t: 0, P: dirAt(face, t1, t2, ang, Math.random() * Math.PI * 2) });
+    // A normal spread round the middle, the tail clipped at two sigma so no
+    // missile ever strays far.
+    let x, y;
+    do {
+      const r = Math.sqrt(-2 * Math.log(1 - Math.random())), th = Math.random() * Math.PI * 2;
+      x = r * Math.cos(th); y = r * Math.sin(th);
+    } while (x * x + y * y > 4);
+    const ang = Math.hypot(x, y) * AIM, phi = Math.atan2(y, x);
+    missiles.push({ t: 0, P: dirAt(face, t1, t2, ang, phi) });
     return true;
   }
 

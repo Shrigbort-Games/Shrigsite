@@ -37,6 +37,7 @@ uniform vec4 uWk[48];   // workers: xyz, alpha
 uniform vec4 uWkT[48];  // where the strut each worker is laying began, 1 while laying
 uniform vec4 uHole[48]; // each worker's hatch: direction xyz, how open
 uniform float uClock;   // strike clock (stops when paused)
+uniform sampler2D uScafH; // how high the crew has built the scaffold, per lattice column (24×24 per crater, NEAREST)
 uniform float uPix;     // NDC units per pixel
 
 const float PI = 3.14159265;
@@ -90,11 +91,18 @@ float noise(vec3 p) { return texture(uNoise, p).r; }
 
 // ---- Missile strikes ----------------------------------------------------
 const float CORE_R = 0.34;  // strike.js CORE_R
-const float SCAF = 0.02;    // scaffold lattice spacing
+const float SCAF = 0.04;    // scaffold lattice spacing
 const int NC = 6, NM = 8, NW = 48; // strike.js NC, NM, NW
 
 int gMask = 0; // craters this pixel's ray passes near (bit per crater)
 float gCover = 0.0; // how much of this pixel fx() covers with something solid (a bomb)
+float gVx = 0.0;    // voxel size the march was using where it stopped (coarser deep in a crater)
+
+// Crater i's tangent frame, as strike.js frame3 builds it.
+void craterFrame(vec3 P, out vec3 T1, out vec3 T2) {
+  T1 = normalize(cross(P, abs(P.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+  T2 = cross(P, T1);
+}
 
 // Width of a crater's mouth for its depth (strike.js craterW).
 float craterW(float depth) { float x = clamp(depth / 0.7, 0.0, 1.0); return 0.16 + 0.16 * x * x * (3.0 - 2.0 * x); }
@@ -102,8 +110,8 @@ float craterW(float depth) { float x = clamp(depth / 0.7, 0.0, 1.0); return 0.16
 // organic clumps rather than as one rising shell; scaled to the hole.
 float fillNoise(vec3 c, float depth) {
   float k = clamp(depth * 2.5, 0.25, 1.0);
-  return ((noise(c * 3.1 + vec3(0.0, uClock * 0.06, 0.0)) - 0.5) * 0.09
-        + (noise(c * 11.0 - vec3(uClock * 0.11)) - 0.5) * 0.03) * k;
+  return ((noise(c * 2.6 + vec3(0.0, uClock * 0.05, 0.0)) - 0.5) * 0.07
+        + (noise(c * 6.0 - vec3(uClock * 0.06)) - 0.5) * 0.01) * k;
 }
 // A crater is a paraboloid bowl round its impact axis, made ragged: squashed
 // into an oval along a random axis, its outline lobed and its floor uneven,
@@ -119,9 +127,9 @@ float biteEdge(vec3 c, int i) {
   v -= ax * dot(v, ax) * (1.0 - 1.0 / max(sq, 0.3)); // stretched along ax
   vec3 dn = c / max(length(c), 1e-4);
   float lobes = 0.7 + 0.6 * noise(dn * 4.0 + B.w);
-  float dd = depth * (0.75 + 0.5 * noise(dn * 9.0 + B.w * 1.7)), bottom = 1.0 - dd;
+  float dd = depth * (0.8 + 0.4 * noise(dn * 3.5 + B.w * 1.7)), bottom = 1.0 - dd;
   float rad = craterW(depth) * lobes * sqrt(clamp((al - bottom) / dd, 0.0, 1.6));
-  return rad - length(v) - max(bottom - al, 0.0) + (noise(c * 14.0 + B.w) - 0.5) * 0.03;
+  return rad - length(v) - max(bottom - al, 0.0) + (noise(c * 6.0 + B.w) - 0.5) * 0.008;
 }
 // Bounding sphere of crater i, rim and scorch included, for the ray tests.
 vec4 biteBound(int i) {
@@ -280,7 +288,7 @@ float surfaceR(vec3 d, out vec4 A) {
     if ((gMask & (1 << i)) == 0 || uCrC[i].w <= 0.0) continue;
     float W = craterW(uCrA[i].w);
     float x = -biteEdge(d, i) / (W * 0.5);
-    if (x > -0.3 && x < 1.0) r += uCrC[i].w * 0.05 * W * smoothstep(-0.3, 0.05, x) * (1.0 - smoothstep(0.05, 1.0, x)) * (0.6 + 0.8 * noise(d * 14.0));
+    if (x > -0.3 && x < 1.0) r += uCrC[i].w * 0.05 * W * smoothstep(-0.3, 0.05, x) * (1.0 - smoothstep(0.05, 1.0, x)) * (0.7 + 0.6 * noise(d * 4.0));
   }
   if (uPlates < 0.5) return r;
   float heat, p = rift(d, heat);
@@ -384,9 +392,10 @@ float isoLine(float v, float spacing, float widthPx) {
 
 // Lines on the cube face the ray entered: the voxel edges.
 float blockEdge(vec3 hp, vec3 n) {
-  vec3 fv = fract(hp / uVox), ev = min(fv, 1.0 - fv), an = abs(n);
+  float vx = gVx > 0.0 ? gVx : uVox;
+  vec3 fv = fract(hp / vx), ev = min(fv, 1.0 - fv), an = abs(n);
   float eMin = an.x > 0.5 ? min(ev.y, ev.z) : an.y > 0.5 ? min(ev.x, ev.z) : min(ev.x, ev.y);
-  float pxV = length(fwidth(hp / uVox));
+  float pxV = length(fwidth(hp / vx));
   return (1.0 - smoothstep(pxV * 0.5, pxV * 1.5, eMin)) * (1.0 - smoothstep(0.12, 0.4, pxV));
 }
 
@@ -408,7 +417,7 @@ vec3 wallShade(vec3 c, vec3 n, vec3 hp, int i) {
   if (i >= 0 && uCrC[i].y > 0.0 && biteEdge(c, i) > 0.0) {
     // Each new block lights up with a bright outline, then cools.
     float fresh = 1.0 - smoothstep(0.0, 0.05, uCrC[i].y + fillNoise(c, uCrA[i].w) - r);
-    float pop = pow(fresh, 3.0) * (0.6 + 0.4 * hash3(floor(c / uVox)));
+    float pop = pow(fresh, 3.0) * (0.6 + 0.4 * hash3(floor(c / max(gVx, uVox))));
     col = mix(col, vec3(0.015, 0.03, 0.04), 0.5 * (1.0 - fresh))
         + vec3(0.4, 1.0, 1.0) * (blockEdge(hp, n) * fresh * 0.9 + pop * 0.12);
   }
@@ -461,6 +470,8 @@ vec3 coreShade(vec3 ro, vec3 rd, vec2 tc, float rc) {
 // lattice: wherever the ray crosses a lattice plane, a line is drawn where
 // that plane's own grid runs. Additive, so it reads as glowing wire.
 vec3 scaffold(vec3 ro, vec3 rd, float t0, float t1, int k) {
+  vec3 P = uCrA[k].xyz, T1, T2;
+  craterFrame(P, T1, T2);
   vec3 acc = vec3(0.0);
   float trans = 1.0; // nearer struts hide those behind, a little
   float pxA = uZoom * uPix / 1.6;
@@ -476,15 +487,19 @@ vec3 scaffold(vec3 ro, vec3 rd, float t0, float t1, int k) {
     if (t > t1) break;
     vec3 x = ro + rd * t;
     float r = length(x);
-    if (r > uCrC[k].x || r < CORE_R + 0.01 || biteEdge(x, k) < 0.0) continue;
+    // Only where the crew has got to: each lattice column is built up to
+    // the height in uScafH.
+    ivec2 col = ivec2(clamp(floor(vec2(dot(x, T1), dot(x, T2)) / SCAF) + 12.0, 0.0, 23.0));
+    float built = texelFetch(uScafH, ivec2(k * 24 + col.x, col.y), 0).r;
+    if (r > built || r < CORE_R + 0.01 || biteEdge(x, k) < 0.0) continue;
     if (r < uCrC[k].y + fillNoise(x, uCrA[k].w) + 0.01) continue; // buried by the refill
     float surf = 1.0 + LAND_BASE + max(simA(atlasUV(x / r)).r, 0.0) * KM * 1.4;
     if (r > surf) continue;
     vec2 pp = ax == 0 ? x.yz : ax == 1 ? x.xz : x.xy;
     vec2 g = abs(fract(pp / SCAF + 0.5) - 0.5) * SCAF;
     float px = t * pxA;
-    float line = 1.0 - smoothstep(0.5 * px, 1.5 * px, min(g.x, g.y));
-    float fresh = exp(-(uCrC[k].x - r) * 60.0);
+    float line = 1.0 - smoothstep(1.2 * px, 2.4 * px, min(g.x, g.y)); // thick struts
+    float fresh = exp(-(built - r) * 50.0);
     float depthK = 0.6 + 0.4 * smoothstep(CORE_R, 1.0, r);
     acc += mix(vec3(0.2, 0.75, 1.0), vec3(0.85, 1.0, 1.0), fresh) * line * (0.16 + 0.6 * fresh) * depthK * trans;
     trans *= 1.0 - 0.3 * line;
@@ -644,7 +659,7 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
       float t = dot(q - ro, rd);
       if (t > 0.0 && t < tStop + 0.03) {
         float dist = length(ro + rd * t - q), px = t * pxA;
-        float line = 1.0 - smoothstep(0.5 * px, 1.4 * px, dist);
+        float line = 1.0 - smoothstep(1.1 * px, 2.2 * px, dist);
         c += (vec3(0.75, 1.0, 1.0) * line + vec3(0.3, 0.8, 1.0) * exp(-dist / (px * 2.5)) * 0.3) * (0.4 + 0.6 * s) * w.w;
       }
     }
@@ -727,18 +742,31 @@ void main() {
     vec3 tMax = ((cell + max(stp, 0.0)) * uVox - ro) / rd;
     vec3 nrm = -stp * vec3(0.0, 0.0, 1.0);
     vec3 lastAxis = vec3(0.0);
+    // Inside a crater, once the ray is below the surface, the planet's
+    // interior is drawn in blocks three times the size: less busy, and
+    // far fewer steps.
+    float vx = uVox;
     for (int i = 0; i < 400; i++) {
       tLast = t;
       if (i >= steps || t > tEnd) break;
-      vec3 c = (cell + 0.5) * uVox;
+      vec3 c = (cell + 0.5) * vx;
       float r = length(c);
+      if (crater && vx == uVox && r < 0.97) {
+        vx = uVox * 3.0;
+        pos = ro + rd * t;
+        cell = floor(pos / vx);
+        tDelta = abs(vx / rd);
+        tMax = ((cell + max(stp, 0.0)) * vx - ro) / rd;
+        lastAxis = vec3(0.0);
+        continue;
+      }
       vec4 A;
       float sR = surfaceR(c / r, A);
       float cin = -1.0;
       bool near = false;
       if (crater) { int wch; cin = craterIn(c, r); near = biteAny(c, wch) > -0.06; }
       if (r < sR && (r > 1.0 || near) && cin <= 0.0) {
-        hit = true; hitC = c; hitA = A; hitDepth = sR - r; hitT = t;
+        hit = true; hitC = c; hitA = A; hitDepth = sR - r; hitT = t; gVx = vx;
         hitN = dot(lastAxis, lastAxis) > 0.0 ? -stp * lastAxis : normalize(c);
         break;
       }
@@ -746,12 +774,12 @@ void main() {
       if (near && cin <= 0.0 && r < 1.0) { seaT = t; break; }
       float gap = r - sR;
       if (crater) gap = max(gap, cin * 0.5 - 0.03);
-      if (gap > 5.0 * uVox) {
+      if (gap > 5.0 * vx) {
         // Far above the ground: leap, then resume cube stepping.
         t += gap * 0.55;
         pos = ro + rd * t;
-        cell = floor(pos / uVox);
-        tMax = ((cell + max(stp, 0.0)) * uVox - ro) / rd;
+        cell = floor(pos / vx);
+        tMax = ((cell + max(stp, 0.0)) * vx - ro) / rd;
         lastAxis = vec3(0.0);
         continue;
       }
@@ -764,7 +792,7 @@ void main() {
   vec3 surfP;
   vec3 emis = vec3(0.0); // lava light, added after the haze
   int wallI = -1;
-  bool wallHit = hit && crater && hitDepth > 2.0 * uVox && biteAny(hitC, wallI) > -0.1;
+  bool wallHit = hit && crater && (hitDepth > 2.0 * uVox || gVx > uVox) && biteAny(hitC, wallI) > -0.1;
   bool coreHit = crater && !hit && seaT <= 0.0 && tCore.x > 0.0 && tLast >= tCore.x - 0.01;
   if (wallHit) {
     col = wallShade(hitC, hitN, ro + rd * hitT, wallI);
