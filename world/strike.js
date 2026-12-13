@@ -84,7 +84,7 @@ export function createStrike() {
       x = r * Math.cos(th); y = r * Math.sin(th);
     } while (x * x + y * y > 4);
     const ang = Math.hypot(x, y) * AIM, phi = Math.atan2(y, x);
-    missiles.push({ t: 0, P: dirAt(face, t1, t2, ang, phi) });
+    missiles.push({ t: 0, P: dirAt(face, t1, t2, ang, phi), seed: Math.random() * 10 });
     return true;
   }
 
@@ -207,7 +207,7 @@ export function createStrike() {
       const at = (e) => add(start, sc(sub(tgt, start), e));
       const e = Math.min(1, Math.pow(m.t / FLIGHT, 1.6)); // speeding up
       out.misA.set([...mulT(R, at(e)), 1], i * 4);
-      out.misB.set([...mulT(R, at(Math.max(0, e - 0.12))), 0], i * 4);
+      out.misB.set([...mulT(R, at(Math.max(0, e - 0.12))), m.seed], i * 4); // w: its own spin, kept for life
     });
 
     let shake = 0;
