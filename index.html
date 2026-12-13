@@ -87,8 +87,15 @@
       .recenter, .key.icon { width: 34px; min-width: 34px; }
       .speeds { gap: 6px; }
     }
-    .mark { margin: 0; font-family: var(--pixel); font-weight: 400; font-size: clamp(22px, 4.4vw, 40px); letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15; text-shadow: 4px 4px 0 #333, 0 0 18px rgba(242, 242, 242, .22); }
-    .about { margin: 22px 0 0; max-width: 520px; color: var(--text); font-weight: 700; font-size: 22px; text-shadow: 2px 2px 0 #000, 0 0 10px #000, 0 0 18px rgba(0, 0, 0, .8); }
+    .mark { margin: 0; font-family: var(--pixel); font-weight: 400; font-size: clamp(22px, 4.4vw, 40px); letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15; color: #c8fff0; text-shadow: 0 0 18px rgba(127, 255, 212, .25); position: relative; isolation: isolate; }
+    /* The title's depth: a solid deep-teal extrusion, and over it the same
+       extrusion cut through a tiled pixel-asterisk mask, so its sides are
+       shaded in like old ASCII art. The front face stays clean. */
+    .mark::before, .mark::after { content: attr(data-text); position: absolute; inset: 0; color: transparent; pointer-events: none; }
+    .mark::after { z-index: -2; text-shadow: 0.022em 0.022em 0 #0b2420, 0.044em 0.044em 0 #0b2420, 0.066em 0.066em 0 #0b2420, 0.088em 0.088em 0 #0b2420, 0.110em 0.110em 0 #0b2420, 0.132em 0.132em 0 #0b2420, 0.154em 0.154em 0 #0b2420, 0.176em 0.176em 0 #0b2420, 0.198em 0.198em 0 #0b2420, 0.220em 0.220em 0 #0b2420, 0.242em 0.242em 0 #0b2420, 0.264em 0.264em 0 #0b2420; }
+    .mark::before { z-index: -1; text-shadow: 0.022em 0.022em 0 #2e9c84, 0.044em 0.044em 0 #2e9c84, 0.066em 0.066em 0 #2e9c84, 0.088em 0.088em 0 #2e9c84, 0.110em 0.110em 0 #2e9c84, 0.132em 0.132em 0 #2e9c84, 0.154em 0.154em 0 #2e9c84, 0.176em 0.176em 0 #2e9c84, 0.198em 0.198em 0 #2e9c84, 0.220em 0.220em 0 #2e9c84, 0.242em 0.242em 0 #2e9c84, 0.264em 0.264em 0 #2e9c84;
+      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1'/%3E%3Crect x='2' y='0' width='1' height='1'/%3E%3Crect x='4' y='0' width='1' height='1'/%3E%3Crect x='1' y='1' width='1' height='1'/%3E%3Crect x='2' y='1' width='1' height='1'/%3E%3Crect x='3' y='1' width='1' height='1'/%3E%3Crect x='0' y='2' width='1' height='1'/%3E%3Crect x='1' y='2' width='1' height='1'/%3E%3Crect x='2' y='2' width='1' height='1'/%3E%3Crect x='3' y='2' width='1' height='1'/%3E%3Crect x='4' y='2' width='1' height='1'/%3E%3Crect x='1' y='3' width='1' height='1'/%3E%3Crect x='2' y='3' width='1' height='1'/%3E%3Crect x='3' y='3' width='1' height='1'/%3E%3Crect x='0' y='4' width='1' height='1'/%3E%3Crect x='2' y='4' width='1' height='1'/%3E%3Crect x='4' y='4' width='1' height='1'/%3E%3C/svg%3E") 0 0 / 6px 6px; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1'/%3E%3Crect x='2' y='0' width='1' height='1'/%3E%3Crect x='4' y='0' width='1' height='1'/%3E%3Crect x='1' y='1' width='1' height='1'/%3E%3Crect x='2' y='1' width='1' height='1'/%3E%3Crect x='3' y='1' width='1' height='1'/%3E%3Crect x='0' y='2' width='1' height='1'/%3E%3Crect x='1' y='2' width='1' height='1'/%3E%3Crect x='2' y='2' width='1' height='1'/%3E%3Crect x='3' y='2' width='1' height='1'/%3E%3Crect x='4' y='2' width='1' height='1'/%3E%3Crect x='1' y='3' width='1' height='1'/%3E%3Crect x='2' y='3' width='1' height='1'/%3E%3Crect x='3' y='3' width='1' height='1'/%3E%3Crect x='0' y='4' width='1' height='1'/%3E%3Crect x='2' y='4' width='1' height='1'/%3E%3Crect x='4' y='4' width='1' height='1'/%3E%3C/svg%3E") 0 0 / 6px 6px; }
+    .about { margin: 22px 0 0; max-width: 520px; color: #c8fff0; font-weight: 700; font-size: 22px; text-shadow: 2px 2px 0 #000, 0 0 10px #000, 0 0 18px rgba(0, 0, 0, .8); }
 
     .feed { padding: 64px 0 96px; }
     .label { margin: 0 0 24px; color: var(--muted); font-family: var(--pixel); font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; }
@@ -155,15 +162,19 @@
     /* ---- Side instruments: decoration only. Glyph rain and made-up
        readouts in the same dot-matrix look, down both edges of the hero. ---- */
     .side { position: absolute; top: 0; bottom: 0; width: clamp(120px, 12vw, 200px); pointer-events: none;
-      display: flex; flex-direction: column; justify-content: space-evenly; gap: 18px; padding: 48px 20px 110px;
-      -webkit-mask: linear-gradient(transparent, #000 10%, #000 88%, transparent); mask: linear-gradient(transparent, #000 10%, #000 88%, transparent); }
-    .side-l { left: 0; align-items: flex-start; }
-    .side-r { right: 0; align-items: flex-end; }
-    .side canvas.rain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55 !important; cursor: default; touch-action: auto;
-      -webkit-mask: radial-gradient(circle, #000 62%, transparent 66%) 0 0 / 2px 2px; mask: radial-gradient(circle, #000 62%, transparent 66%) 0 0 / 2px 2px; }
+      display: flex; flex-direction: column; justify-content: space-between; gap: 18px; padding: 14px 0 24px; }
+    body { position: relative; }
+    .side-l { left: 0; align-items: stretch; }
+    .side-r { right: 0; align-items: stretch; }
+    .side canvas.rain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .8 !important; cursor: default; touch-action: auto; transition: none;
+      -webkit-mask: linear-gradient(transparent, #000 90px); mask: linear-gradient(transparent, #000 90px); }
     .side .readout { position: relative; font-size: 7px; padding: 8px 9px; gap: 4px; }
     .side .readout b { min-width: 5ch; }
-    .side .readout { max-width: 100%; overflow: hidden; }
+    .side .readout { width: 100%; overflow: hidden; background: #000; }
+    .side-l .readout { border-left: 0; }
+    .side-r .readout { border-right: 0; }
+    .side .tick { padding-inline: 14px; }
+    .side-r .tick { text-align: right; }
     .side .readout .r { gap: 6px; }
     .side .tick { position: relative; font-family: var(--pixel); font-size: 7px; letter-spacing: .1em; color: var(--vline); white-space: pre; line-height: 1.6; }
     @media (max-width: 1240px) { .side { display: none; } }
@@ -173,17 +184,14 @@
   <header class="hero" data-world>
     <canvas aria-label="A voxel planet whose continents drift, ice comes and goes, and life spreads as time passes. Drag to turn it."></canvas>
     <img class="world-poster" data-src="/assets/world-poster.jpg" alt="">
-    <div class="side side-l" aria-hidden="true"></div>
-    <div class="side side-r" aria-hidden="true"></div>
     <div class="wrap hero-text">
-      <h1 class="mark">Shrigbort Studios</h1>
+      <h1 class="mark" data-text="Shrigbort Studios">Shrigbort Studios</h1>
       <p class="about">We make games</p>
     </div>
     <div class="wrap world-bar">
       <div class="readout" data-world-readout aria-hidden="true"></div>
       <span class="clock" data-world-clock aria-live="off">—</span>
       <span class="bar-right">
-      <button type="button" class="key icon" data-world-clouds aria-pressed="true" aria-label="Clouds" title="Show or hide the clouds"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h4v1h1v1h1v2h1v1h1v1h1v3h-1v1H2v-1H1V9h1V8h2V5h1V4h1z"/></svg></button>
       <button type="button" class="key icon" data-world-plates aria-pressed="false" aria-label="Plates" title="Plate tectonics heat map"><svg viewBox="0 0 16 16" aria-hidden="true"><defs><mask id="plate-cut"><rect width="16" height="16" fill="#fff"/><path d="M0 10.5 C5 7 10 11.5 16 6" stroke="#000" stroke-width="2.6" fill="none"/></mask></defs><circle cx="8" cy="8" r="7" mask="url(#plate-cut)"/></svg></button>
       <button type="button" class="key icon recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5 3h6v2h3v8H2V5h3zM8 6.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z"/></svg></button>
       <span class="speeds" role="group" aria-label="Timescale">
@@ -219,6 +227,8 @@
       <span>&copy; <span id="year">2026</span> Shrigbort Studios</span>
     </div>
   </footer>
+  <div class="side side-l" aria-hidden="true"></div>
+  <div class="side side-r" aria-hidden="true"></div>
   <script type="module" src="/copy.js"></script>
   <script>document.getElementById("year").textContent = new Date().getFullYear();</script>
   <script type="module">
@@ -263,49 +273,87 @@
       };
       return at(zi) + (at(zi + 1) - at(zi)) * zf;
     }
-    // Streams of glyphs running sideways, one per row, like rain turned on
-    // its side. Each stream is solid end to end; its glyphs swell and dim
-    // on slow noise, all at the same easy pace, and swap letters now and then.
+    // Rows of glyphs, two kinds. Streams are emitted at the inner edge (by
+    // the planet) and run out to the edge of the screen, fading in as they
+    // leave the inner edge and out as they reach the outer one: nothing
+    // appears mid-column. Fixed rows don't move at all: a cluster of glyphs
+    // sits still and its characters flip in place.
     function field(side, dir) {
       const cv = document.createElement("canvas");
       cv.className = "rain";
       side.prepend(cv);
       const ctx = cv.getContext("2d");
       const CELL = 11;
-      let rows = [], w = 0, h = 0, prev = 0;
+      let rows = [], w = 0, h = 0, prev = 0, blocked = [], lastCheck = -1;
+      const measure = () => {                          // rows covered by an instrument stay empty
+        const top = side.getBoundingClientRect().top;
+        blocked = rows.map(() => false);
+        for (const el of side.children) {
+          if (el === cv) continue;
+          const r = el.getBoundingClientRect();
+          const a = Math.floor((r.top - top - 4) / CELL), b = Math.floor((r.bottom - top + 4) / CELL);
+          for (let i = Math.max(0, a); i <= b && i < blocked.length; i++) blocked[i] = true;
+        }
+      };
+      const tint = () => { const tone = Math.random(); return tone < .08 ? "#e8f6ff" : tone < .35 ? "#46dcff" : "#ff8a1f"; };
       const stream = (r, fresh) => {
         const len = 3 + Math.floor(Math.random() * 12);
-        const tone = Math.random();
         return {
           y: r * CELL + 9, len, v: 10 + Math.random() * 16,   // px per second
-          x: fresh ? Math.random() * w : -len * CELL - Math.random() * w * 1.5,
-          color: tone < .08 ? "#e8f6ff" : tone < .35 ? "#46dcff" : "#ff8a1f",
-          g: Array.from({ length: len }, () => pick(G)), seed: Math.floor(Math.random() * 1e6),
+          // At load, streams are already under way; after that every one
+          // starts with its head at the inner edge.
+          x: fresh ? Math.random() * (w + len * CELL) : 0,
+          color: tint(), g: Array.from({ length: len }, () => pick(G)), seed: Math.floor(Math.random() * 1e6),
         };
       };
+      const fixed = (r) => {
+        const len = 2 + Math.floor(Math.random() * 7);
+        const at = Math.floor(Math.random() * Math.max(1, w / CELL - len));
+        return {
+          fixed: true, y: r * CELL + 9, len, at, color: tint(), seed: Math.floor(Math.random() * 1e6),
+          g: Array.from({ length: len }, () => pick(G)),
+          flip: Array.from({ length: len }, () => .15 + Math.random() * 1.6),   // seconds between flips
+          next: Array.from({ length: len }, () => Math.random() * 2),
+        };
+      };
+      const edgeFade = (d) => Math.min(1, Math.max(0, d / (CELL * 3)), Math.max(0, (w - d) / (CELL * 3)));
       const size = () => {
         const r = side.getBoundingClientRect();
         if (r.width === w && r.height === h) return;
         w = r.width; h = r.height;
-        cv.width = Math.round(w); cv.height = Math.round(h);
-        rows = Array.from({ length: Math.floor(h / CELL) }, (_, i) => Math.random() < .6 ? stream(i, true) : null);
+        const dpr = devicePixelRatio || 1;
+        cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        rows = Array.from({ length: Math.floor(h / CELL) }, (_, i) => { const q = Math.random(); return q < .3 ? fixed(i) : q < .75 ? stream(i, true) : null; });
+        lastCheck = -1;
       };
       return (t) => {
         size();
         const s = t / 1000, dt = Math.min(.1, prev ? s - prev : 0);
         prev = s;
+        if (lastCheck < 0 || s - lastCheck > 1) { measure(); lastCheck = s; }
         ctx.clearRect(0, 0, w, h);
         ctx.font = `8px "Press Start 2P", monospace`;
         rows.forEach((st, i) => {
+          if (blocked[i]) return;
           if (!st) { if (Math.random() < .004) rows[i] = stream(i, false); return; }
+          ctx.fillStyle = st.color;
+          if (st.fixed) {
+            for (let k = 0; k < st.len; k++) {
+              if (s > st.next[k]) { st.g[k] = pick(G); st.next[k] = s + st.flip[k] * (.6 + Math.random() * .8); }
+              const d = (st.at + k) * CELL;
+              ctx.globalAlpha = (.35 + .5 * noise(k * .6, st.seed % 9973, s * .35)) * edgeFade(d + CELL / 2);
+              ctx.fillText(st.g[k], dir > 0 ? d : w - d - CELL, st.y);
+            }
+            return;
+          }
           st.x += st.v * dt;                            // distance travelled, outward
           if (st.x > w + st.len * CELL) { rows[i] = Math.random() < .7 ? stream(i, false) : null; return; }
-          ctx.fillStyle = st.color;
           for (let k = 0; k < st.len; k++) {
             const d = st.x - k * CELL;                  // head first, in the travel direction
-            if (d < -CELL || d > w + CELL) continue;
+            if (d < 0 || d > w) continue;               // not emitted yet, or gone past the edge
             if (Math.random() < dt * .4) st.g[k] = pick(G);
-            ctx.globalAlpha = .25 + .75 * noise(k * .6, st.seed % 9973, s * .35);
+            ctx.globalAlpha = (.4 + .6 * noise(k * .6, st.seed % 9973, s * .35)) * edgeFade(d);
             ctx.fillText(st.g[k], dir > 0 ? d : w - d - CELL, st.y);
           }
         });
@@ -315,11 +363,14 @@
 
     const parts = [];
     const steps = [];
-    for (const [sel, layout] of [[".side-l", [ticks, () => block(4), () => block(3)]], [".side-r", [() => block(3), ticks, () => block(5)]]]) {
+    // One instrument per ~300px of page, so the columns stay as busy all the way down.
+    const line = () => block(1);
+    for (const [sel, layout] of [[".side-l", [() => block(4), line, ticks, () => block(3), line]], [".side-r", [() => block(3), line, () => block(5), ticks, line]]]) {
       const side = document.querySelector(sel);
       if (getComputedStyle(side).display === "none" && innerWidth < 600) continue;
       steps.push(field(side, sel === ".side-l" ? -1 : 1));
-      for (const make of layout) { const p = make(); side.append(p.el); parts.push(p); }
+      const count = Math.max(4, Math.round(side.getBoundingClientRect().height / 220));
+      for (let i = 0; i < count; i++) { const p = layout[i % layout.length](); side.append(p.el); parts.push(p); }
     }
     document.fonts.ready.then(() => {
       steps.forEach((s) => s(performance.now()));

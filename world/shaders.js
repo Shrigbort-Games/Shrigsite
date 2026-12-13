@@ -20,9 +20,8 @@ uniform sampler2D uC0, uC1;           // crust birth position + mountain buildin
 uniform sampler2D uD0, uD1;           // plate view: plate tint rgb + tectonic heat
 uniform float uPlates;                // 1 = show the plate heat map
 uniform sampler3D uNoise;
-uniform float uMix, uN, uVox, uMaxR, uTime, uCloudT, uAspect, uZoom, uMono;
+uniform float uMix, uN, uVox, uMaxR, uTime, uAspect, uZoom, uMono;
 uniform int uSteps;
-uniform float uClouds;
 uniform mat3 uInvRot;   // view -> planet
 uniform vec3 uSun;      // planet space
 uniform vec2 uOffset;   // planet centre on screen (NDC)
@@ -189,7 +188,7 @@ float terrainR(vec3 d, out vec4 A) {
 
   float r = 1.0 + LAND_BASE + h * KM * 1.4 + lift + A.a * ICE_KM;
   // The tallest ranges are squeezed under a ceiling (TERRAIN_TOP), so no
-  // peak ever stands above the clouds or out of the atmosphere.
+  // peak ever stands out of the atmosphere.
   const float KNEE = 1.075;
   if (r > KNEE) r = KNEE + (TERRAIN_TOP - KNEE) * tanh((r - KNEE) / (TERRAIN_TOP - KNEE));
   return r;
@@ -228,89 +227,6 @@ vec3 sunLight(vec3 n, vec3 up) {
   return vec3(1.0, 0.96, 0.88) * l + vec3(0.12, 0.16, 0.26) * (0.35 + 0.65 * day);
 }
 
-float cloudDensity(vec3 d, float lat) {
-  // Two phases of wind-advected noise, cross-faded so the bands never shear
-  // into stripes however long the page stays open.
-  float w = mix(-1.0, 1.4, smoothstep(0.35, 0.6, abs(lat))) * (1.0 - 1.7 * smoothstep(0.95, 1.15, abs(lat)));
-  float T = 40.0;
-  float p0 = fract(uCloudT / T), p1 = fract(uCloudT / T + 0.5);
-  float a0 = w * p0 * T * 0.02, a1 = w * p1 * T * 0.02;
-  vec3 d0 = vec3(cos(a0) * d.x - sin(a0) * d.z, d.y, sin(a0) * d.x + cos(a0) * d.z);
-  vec3 d1 = vec3(cos(a1) * d.x - sin(a1) * d.z, d.y, sin(a1) * d.x + cos(a1) * d.z);
-  float n0 = noise(d0 * 0.42 + vec3(0.0, 0.0, uCloudT * 0.0015));
-  float n1 = noise(d1 * 0.42 + vec3(5.2, 1.3, uCloudT * 0.0015));
-  float n = mix(n0, n1, abs(2.0 * p0 - 1.0));
-  // Wet belts (equator, mid-latitude storm tracks) are cloudier.
-  float belt = 0.55 + 0.35 * exp(-pow(lat / 0.2, 2.0)) + 0.25 * exp(-pow((abs(lat) - 0.95) / 0.2, 2.0))
-             - 0.25 * exp(-pow((abs(lat) - 0.45) / 0.12, 2.0));
-  return smoothstep(0.45, 0.78, n * belt + 0.19);
-}
-
-// Volumetric clouds: a soft density field marched through a shell above the
-// land, sampled on a coarse voxel grid so they stay blocky, and jittered per
-// pixel so the march steps never show as layers. Returns premultiplied
-// colour and opacity.
-// The shell sits above TERRAIN_TOP's knee and well over the highest peak.
-const float CLOUD_LO = 1.08, CLOUD_HI = 1.15;
-// March one stretch [t0, t1] of a ray through the cloud shell.
-void cloudSeg(vec3 ro, vec3 rd, float t0, float t1, inout vec3 acc, inout float T) {
-  if (t1 <= t0 || T < 0.04) return;
-  const int STEPS = 28;
-  float dt = (t1 - t0) / float(STEPS);
-  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  float cv = uVox * 2.2;
-  for (int i = 0; i < STEPS; i++) {
-    vec3 p = ro + rd * (t0 + (float(i) + jit) * dt);
-    vec3 q = (floor(p / cv) + 0.5) * cv;
-    // Blocky across, smooth up and down: the height profile uses the true
-    // radius, so cloud tops seen edge-on at the limb have no stair-steps.
-    float r = length(p);
-    float hf = (r - CLOUD_LO) / (CLOUD_HI - CLOUD_LO);
-    if (hf < 0.0 || hf > 1.0) continue;
-    vec3 dir = normalize(q);
-    float cov = cloudDensity(dir, asin(clamp(dir.y, -1.0, 1.0)));
-    if (cov <= 0.0) continue;
-    // Billows: 3D noise carves the tops; thick cover reaches higher.
-    float billow = noise(q * 4.0 + vec3(0.0, uCloudT * 0.01, 0.0));
-    cov *= smoothstep(0.2, 0.75, noise(q * 1.5 + 2.0));
-    float top = 0.25 + 0.75 * cov * (0.6 + 0.8 * billow);
-    float dens = cov * smoothstep(0.0, 0.12, hf) * smoothstep(top, top - 0.25, hf);
-    if (dens <= 0.0) continue;
-    float sigma = dens * dt * 220.0;
-    float a = 1.0 - exp(-sigma);
-    float lit = (0.35 + 0.65 * max(dot(dir, uSun), 0.0)) * mix(0.6, 1.05, hf);
-    acc += T * a * vec3(lit);
-    T *= 1.0 - a;
-    if (T < 0.04) return;
-  }
-}
-
-vec4 traceClouds(vec3 ro, vec3 rd, float tLimit) {
-  vec2 tOut = sphere(ro, rd, CLOUD_HI);
-  if (tOut.x < 0.0) return vec4(0.0);
-  vec2 tIn = sphere(ro, rd, CLOUD_LO);
-  vec3 acc = vec3(0.0);
-  float T = 1.0;
-  if (tIn.x > 0.0) {
-    // Through the shell's near side, under the cloud base, and (if nothing
-    // stops the ray down there) up through its far side: rays skimming the
-    // limb see the clouds beyond it instead of a clear ring.
-    cloudSeg(ro, rd, tOut.x, min(tLimit, tIn.x), acc, T);
-    cloudSeg(ro, rd, tIn.y, min(tLimit, tOut.y), acc, T);
-  } else {
-    cloudSeg(ro, rd, tOut.x, min(tLimit, tOut.y), acc, T);
-  }
-  if (T > 0.999) return vec4(0.0);
-  // Grazing rays past the limb cross a long slab of cloud: thin them out
-  // toward the shell's top so the silhouette fades instead of cutting off.
-  float b = dot(ro, rd);
-  float dmin = length(ro - rd * b);
-  float limb = 1.0 - smoothstep(1.0, CLOUD_HI - 0.004, dmin) * 0.85;
-  limb *= 1.0 - smoothstep(CLOUD_HI - 0.02, CLOUD_HI, dmin);
-  float k = 0.82 * limb;
-  return vec4(acc * k, (1.0 - T) * k);
-}
-
 // Monochrome phosphor, after Age of Shrigbort 2's green (#5dffa6) nudged
 // toward blue (#57f7bd), highlights
 // #d6ffdc, black #000801).
@@ -343,7 +259,7 @@ vec3 gradeOut(vec3 c) {
 // ---- Vector style -------------------------------------------------------
 // The planet is drawn like a 70s vector display: a near-black solid body,
 // height contours running through the spectrum, faint cyan block edges for
-// volume, a bright coastline, clouds as a drifting dot screen.
+// volume, a bright coastline.
 
 // Deep sea blue -> teal -> green -> yellow -> orange -> red peaks.
 vec3 spectrum(float t) {
@@ -361,26 +277,7 @@ float isoLine(float v, float spacing, float widthPx) {
   float fw = max(fwidth(x), 1e-5);
   if (fw > 0.45) return 0.0; // lines closer than ~2 px: leave them out, not moire
   float d = abs(fract(x + 0.5) - 0.5) / fw;
-  return 1.0 - smoothstep(widthPx * 0.5, widthPx * 0.5 + 1.0, d) + 0.07 * exp(-d / 2.0);
-}
-
-// Clouds as a dot screen on a sphere of radius |p|: one dot per lattice
-// cell (jittered, pulled onto the sphere), lit where cover is thick enough.
-float cloudDots(vec3 p, float cov) {
-  const float S = 0.026;
-  float rp = length(p);
-  vec3 b = floor(p / S - 0.5);
-  float pix = length(fwidth(p));
-  float rad = pix * 0.55;
-  float m = 0.0;
-  for (int i = 0; i < 8; i++) {
-    vec3 c = b + vec3(float(i & 1), float((i >> 1) & 1), float(i >> 2));
-    if (hash3(c + 7.3) > cov) continue;
-    vec3 cp = normalize((c + 0.5 + (hash33(c) - 0.5) * 0.7) * S) * rp;
-    float d = length(p - cp);
-    m = max(m, 1.0 - smoothstep(rad, rad + pix * 1.2, d));
-  }
-  return m;
+  return 1.0 - smoothstep(widthPx * 0.5, widthPx * 0.5 + 1.0, d) + 0.04 * exp(-d / 2.0);
 }
 
 void main() {
@@ -391,7 +288,7 @@ void main() {
   vec3 ro = uInvRot * roV, rd = uInvRot * rdV;
 
   vec3 col = vec3(0.0);
-  vec2 tOuter = sphere(ro, rd, CLOUD_HI + 0.002);
+  vec2 tOuter = sphere(ro, rd, 1.152); // past the limb ring and its halo
 
   // Atmosphere glow around the limb.
   float b = dot(ro, rd);
@@ -399,7 +296,7 @@ void main() {
   float dmin = length(closest);
   vec3 limbUp = closest / max(dmin, 1e-4);
   float sunSide = smoothstep(-0.4, 0.6, dot(limbUp, uSun));
-  // The glow is the sky beyond the limb: peaks and clouds that stand out
+  // The glow is the sky beyond the limb: peaks that stand out
   // past the edge block it (added on top, it cut a bright arc across them
   // where the ray's closest approach crosses the surface).
   // Vector style: one thin cyan line just off the surface, a faint halo.
@@ -549,7 +446,7 @@ void main() {
       float top = abs(dot(hitN, hd));
       vec3 fill = vec3(0.02, 0.026, 0.034) * mix(0.55, 1.0, top) * (0.45 + 0.55 * dayV);
       if (uPlates > 0.5) fill += base * 0.07;
-      col = fill + (lc * max(iso * 0.32, major * 0.75) + vec3(0.25, 0.85, 1.0) * edge * 0.14) * vis;
+      col = fill + (lc * max(iso * 0.27, major * 0.62) + vec3(0.25, 0.85, 1.0) * edge * 0.14) * vis;
     }
     surfP = hitC;
   } else if (tSea.x > 0.0) {
@@ -636,24 +533,7 @@ void main() {
     col += emis;
   }
 
-  // Volumetric cloud blocks, in front of whatever the ray hit.
-  float tHit = 1e9;
-  if (hit) tHit = length(hitC - ro);
-  else if (tSea.x > 0.0) tHit = tSea.x;
-  // Clouds: a dot screen on a sphere above the peaks, drifting with the
-  // weather.
-  float dots = 0.0;
-  if (uClouds > 0.5) {
-    vec2 tc = sphere(ro, rd, 1.112);
-    if (tc.x > 0.0 && tc.x < tHit) {
-      vec3 cp = ro + rd * tc.x;
-      vec3 cd = normalize(cp);
-      float cov = cloudDensity(cd, asin(clamp(cd.y, -1.0, 1.0)));
-      float dayC = smoothstep(-0.15, 0.25, dot(cd, uSun));
-      dots = cloudDots(cp, cov * 0.5) * mix(0.15, 0.6, dayC) * smoothstep(0.05, 0.4, dot(cd, -rd));
-    }
-  }
-  col = col * (1.0 - 0.7 * dots) + vec3(0.92, 0.96, 1.0) * dots + glow * (hit ? 0.0 : 1.0);
+  col += glow * (hit ? 0.0 : 1.0);
 
   outColor = vec4(gradeOut(col), 1.0);
 }`;

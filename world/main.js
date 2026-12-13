@@ -82,11 +82,6 @@ export function mountWorld(root) {
   fastBtn?.addEventListener("click", () => setSpeed(CYCLE[(CYCLE.indexOf(resumeKey) + 1) % CYCLE.length]));
   setSpeed(speedKey);
 
-  // Clouds on/off (?clouds=0 starts with them off).
-  let clouds = q.get("clouds") !== "0";
-  const cloudsBtn = root.querySelector("[data-world-clouds]");
-  cloudsBtn?.setAttribute("aria-pressed", String(clouds));
-  cloudsBtn?.addEventListener("click", () => { clouds = !clouds; cloudsBtn.setAttribute("aria-pressed", String(clouds)); });
 
   // Plate view: a heat map of the tectonics (the worker only builds that
   // atlas while it's shown).
@@ -169,7 +164,7 @@ export function mountWorld(root) {
     if (visible && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
   }
 
-  let last = performance.now(), ema = 16, cooldown = 0, cloudT = 0, waveT = 0;
+  let last = performance.now(), ema = 16, cooldown = 0, waveT = 0;
   const dbg = debug ? Object.assign(document.createElement("pre"), { className: "world-debug" }) : null;
   if (dbg) root.appendChild(dbg);
 
@@ -206,7 +201,6 @@ export function mountWorld(root) {
       }
     }
     // Weather runs on the same clock as the world: 4× time, 4× weather.
-    cloudT += dt * SPEEDS[speedKey]; // weather on the world clock
     if (speedKey !== "pause") waveT += dt; // paused means everything holds still
 
     if (renderer.ready()) {
@@ -219,7 +213,7 @@ export function mountWorld(root) {
       const lens = 0.526 / ((wide ? 0.62 : Math.min(0.5, 0.72 * aspect)) * zoom);
       const centre = 1 - Math.min(1, (zoom - 1) / 1.2);
       renderer.draw({
-        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, cloudT, zoom: lens, clouds: clouds && !plates, plates, mono,
+        vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, zoom: lens, plates, mono,
         invRot: R.flat(), sun, offset: wide ? [0.34 * centre, 0] : [0, -0.12 * centre],
       });
     }

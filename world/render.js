@@ -15,8 +15,8 @@ export function createRenderer(canvas) {
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
   const U = {};
-  for (const n of ["uA0", "uA1", "uB0", "uB1", "uC0", "uC1", "uNoise", "uMix", "uN", "uVox", "uMaxR", "uTime", "uCloudT",
-    "uAspect", "uZoom", "uSteps", "uClouds", "uInvRot", "uSun", "uOffset", "uD0", "uD1", "uPlates", "uMono"]) U[n] = gl.getUniformLocation(prog, n);
+  for (const n of ["uA0", "uA1", "uB0", "uB1", "uC0", "uC1", "uNoise", "uMix", "uN", "uVox", "uMaxR", "uTime",
+    "uAspect", "uZoom", "uSteps", "uInvRot", "uSun", "uOffset", "uD0", "uD1", "uPlates", "uMono"]) U[n] = gl.getUniformLocation(prog, n);
 
   // Textures: units 0..3 are the atlases (A0, B0, A1, B1 by slot), 4 is noise,
   // 5..6 crust coords, 7..8 the plate view.
@@ -72,11 +72,9 @@ export function createRenderer(canvas) {
     gl.uniform1f(U.uVox, view.vox);
     gl.uniform1f(U.uMaxR, maxR);
     gl.uniform1f(U.uTime, view.time);
-    gl.uniform1f(U.uCloudT, view.cloudT);
     gl.uniform1f(U.uAspect, width / height);
     gl.uniform1f(U.uZoom, view.zoom);
     gl.uniform1i(U.uSteps, view.steps);
-    gl.uniform1f(U.uClouds, view.clouds === false ? 0 : 1);
     gl.uniformMatrix3fv(U.uInvRot, false, view.invRot);
     gl.uniform3fv(U.uSun, view.sun);
     gl.uniform2fv(U.uOffset, view.offset);
