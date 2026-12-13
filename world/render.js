@@ -17,7 +17,7 @@ export function createRenderer(canvas) {
   const U = {};
   for (const n of ["uA0", "uA1", "uB0", "uB1", "uC0", "uC1", "uNoise", "uMix", "uN", "uVox", "uMaxR", "uTime",
     "uAspect", "uZoom", "uSteps", "uInvRot", "uSun", "uOffset", "uD0", "uD1", "uPlates", "uMono", "uLandTop",
-    "uCrA", "uCrB", "uCrC", "uCrD", "uMisA", "uMisB", "uWk", "uHole", "uPix", "uClock", "uScafH", "uBlastP"]) U[n] = gl.getUniformLocation(prog, n);
+    "uCrA", "uCrB", "uCrC", "uCrD", "uMisA", "uMisB", "uWk", "uWkT", "uHole", "uPix", "uClock", "uScafH", "uBlastP", "uLaserA", "uLaserB", "uLaserC"]) U[n] = gl.getUniformLocation(prog, n);
 
   // Textures: units 0..3 are the atlases (A0, B0, A1, B1 by slot), 4 is noise,
   // 5..6 crust coords, 7..8 the plate view.
@@ -89,13 +89,14 @@ export function createRenderer(canvas) {
     const k = view.strike;
     if (k) {
       gl.uniform4fv(U.uCrA, k.crA); gl.uniform4fv(U.uCrB, k.crB); gl.uniform4fv(U.uCrC, k.crC); gl.uniform1fv(U.uCrD, k.crD); gl.uniform4fv(U.uBlastP, k.blastP);
+      gl.uniform4fv(U.uLaserA, k.laserA); gl.uniform4fv(U.uLaserB, k.laserB); gl.uniform4fv(U.uLaserC, k.laserC);
       gl.uniform4fv(U.uMisA, k.misA); gl.uniform4fv(U.uMisB, k.misB);
-      gl.uniform4fv(U.uWk, k.wk); if (U.uHole) gl.uniform4fv(U.uHole, k.hole);
+      gl.uniform4fv(U.uWk, k.wk); if (U.uWkT) gl.uniform4fv(U.uWkT, k.wkT); if (U.uHole) gl.uniform4fv(U.uHole, k.hole);
       gl.uniform1f(U.uClock, k.clock);
       gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, scafTex);
-      const w = k.scafH.length / 24;
-      if (w !== scafW) { scafW = w; gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, w, 24, 0, gl.RED, gl.FLOAT, k.scafH); }
-      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, 24, gl.RED, gl.FLOAT, k.scafH);
+      const w = 24 * 6, h = k.scafH.length / w;
+      if (w !== scafW) { scafW = w; gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, w, h, 0, gl.RED, gl.FLOAT, k.scafH); }
+      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RED, gl.FLOAT, k.scafH);
       gl.uniform1i(U.uScafH, 9);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);

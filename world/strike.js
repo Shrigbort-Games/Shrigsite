@@ -26,6 +26,24 @@ const WALK = 0.07;                     // worker speed, planet radii per second
 const G = 24;                          // scaffold columns per side, per crater (shaders.js uScafH)
 const BRUSH = 0.07;                    // how far round a worker its struts go up
 const LAG = 0.12;                      // columns this far behind schedule catch up on their own
+// The orbital laser: fixed on screen, so the planet turns under it and it
+// cuts a trench.
+const LASER_T = 4;                     // seconds it fires
+const TW = 0.07;                       // trench half-width at the surface (shaders.js TRENCH_W)
+const LASER_RATE = 0.4;                // how fast it digs where it lingers (radius per second)
+const LASER_MAX = 0.35;                // deepest it cuts
+const NP = 16;                         // trench path points (shaders.js pathPt: 3 texture rows of 6)
+const LASER_FROM = [2.4, 3.6, 1.2];    // view space: off screen, up and to the right
+const LASER_AT = ((v) => v.map((x) => x / Math.hypot(...v)))([0.1, 0.06, 1]); // view space: the spot on the planet it aims at
+// Where the beam's line first meets the ground (view space): the trench is
+// cut there; past it the beam runs on into the rock, and the depth test
+// ends it wherever it really hits.
+const [LASER_HIT, LASER_END] = (() => {
+  const F = LASER_FROM, v = LASER_AT.map((x, i) => x - F[i]), L = Math.hypot(...v), u = v.map((x) => x / L);
+  const b = F[0] * u[0] + F[1] * u[1] + F[2] * u[2], cc = F[0] ** 2 + F[1] ** 2 + F[2] ** 2 - 1;
+  const t = -b - Math.sqrt(Math.max(0, b * b - cc));
+  return [F.map((x, i) => x + u[i] * t), F.map((x, i) => x + u[i] * (t + 0.25))];
+})();
 
 const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -65,9 +83,11 @@ export function createStrike() {
     blastP: new Float32Array(NC * 4), // where each crater's last missile actually hit
     misA: new Float32Array(NM * 4), misB: new Float32Array(NM * 4),
     wk: new Float32Array(NW * 4), wkT: new Float32Array(NW * 4), hole: new Float32Array(NW * 4),
-    scafH: new Float32Array(NC * G * G), // scaffold height per column: row j, then crater k, column i
+    scafH: new Float32Array(NC * G * (G + 3)), // + 3 rows: trench paths // scaffold height per column: row j, then crater k, column i
     shake: [0, 0], clock: 0,
+    laserA: new Float32Array(4), laserB: new Float32Array(4), laserC: new Float32Array(4), // beam from (xyz, intensity), to (xyz, width)
   };
+  let laser = null;
 
   const canLaunch = () => missiles.length < NM;
 
@@ -94,14 +114,13 @@ export function createStrike() {
   function impact(P) {
     // Into an open crater: dig it deeper. Otherwise a fresh one, in a free
     // slot or in place of the one nearest done.
-    let c = craters.find((k) => k && Math.acos(Math.min(1, dot(k.P, P))) < Math.asin(craterW(k.depth)) * 0.85);
+    let c = craters.find((k) => k && !k.trench && Math.acos(Math.min(1, dot(k.P, P))) < Math.asin(craterW(k.depth)) * 0.85);
     if (c) {
       c.fromDepth = openDepth(c);
       c.depth = Math.min(MAX_DEPTH, c.fromDepth + DEPTH_PER);
       c.P = nrm(add(sc(c.P, 0.75), sc(P, 0.25)));
     } else {
-      let slot = craters.indexOf(null);
-      if (slot < 0) slot = craters.reduce((b, k, i) => (k.a / k.tl.END > craters[b].a / craters[b].tl.END ? i : b), 0);
+      const slot = freeSlot();
       const [T1] = frame3(P);
       c = craters[slot] = {
         P, fromDepth: 0, depth: DEPTH_PER, fillF: 0, workers: [],
@@ -112,20 +131,65 @@ export function createStrike() {
       };
       for (let i = 0; i < PER; i++) c.workers.push({ pos: null, tgt: null, next: 0, speed: 3 + Math.random() * 3, delay: Math.random() * 0.8 });
     }
-    c.a = 0;
     c.hit = P;
+    restart(c);
+  }
+
+  // A free crater slot, or the one nearest done (never a trench being cut).
+  function freeSlot() {
+    let slot = craters.indexOf(null);
+    if (slot < 0) slot = craters.reduce((b, k, i) => (!k.lasing && (craters[b].lasing || k.a / k.tl.END > craters[b].a / craters[b].tl.END) ? i : b), 0);
+    return slot;
+  }
+
+  // Start (or restart) a crater's repair: timeline, scaffold, crew.
+  function restart(c) {
+    c.a = 0;
     c.tl = timeline(c.depth);
     c.H = new Float32Array(G * G); // the scaffold starts over
     c.level = 1 - c.depth + SCAF;  // the layer the crew is on now
     const [T1, T2] = frame3(c.P);
     c.T1 = T1; c.T2 = T2;
-    // Each worker has its own hatch at a random spot round the crater.
-    const W = craterW(c.depth);
+    // Each worker has its own hatch at a random spot round the hole.
+    const W = c.trench ? TW : craterW(c.depth);
     c.workers.forEach((w) => {
-      if (!w.home) w.home = dirAt(c.P, T1, T2, W * (1.4 + Math.random() * 1.2), Math.random() * Math.PI * 2);
+      if (!w.home) {
+        const Q = c.trench ? pathPoint(c).d : c.P, [q1, q2] = frame3(Q);
+        w.home = dirAt(Q, q1, q2, W * (1.6 + Math.random() * 1.2), Math.random() * Math.PI * 2);
+      }
       if (!w.pos) w.pos = sc(w.home, 0.99);
       w.tgt = null; w.seg = null; w.next = 0; w.homing = false; w.sink = 0;
     });
+  }
+
+  // Trenches: a path of points on the sphere, each with its own depth.
+  // The nearest point of the path to direction d, and the depth there.
+  function trenchAt(c, d) {
+    const p = c.path;
+    let best = { dist: 9, depth: p[0].depth };
+    for (let k = 0; k < Math.max(1, p.length - 1); k++) {
+      const A = p[k], B = p[Math.min(k + 1, p.length - 1)], e = sub(B.d, A.d);
+      const t = Math.max(0, Math.min(1, dot(sub(d, A.d), e) / Math.max(dot(e, e), 1e-8)));
+      const dist = Math.hypot(...sub(d, add(A.d, sc(e, t))));
+      if (dist < best.dist) best = { dist, depth: lerp(A.depth, B.depth, t) };
+    }
+    return best;
+  }
+  // A random point along the trench's path.
+  function pathPoint(c) {
+    const p = c.path, k = Math.floor(Math.random() * Math.max(1, p.length - 1));
+    const A = p[k], B = p[Math.min(k + 1, p.length - 1)], t = Math.random();
+    return { d: nrm(add(sc(A.d, 1 - t), sc(B.d, t))), depth: lerp(A.depth, B.depth, t) };
+  }
+  // Half-width of a hole at radius f, given the depth there.
+  const holeRad = (W, depth, f) => W * Math.sqrt(Math.max(0, Math.min(1, (f - (1 - depth)) / depth)));
+
+  const lasing = () => !!laser;
+  const canLaser = () => !laser;
+  function fireLaser() {
+    if (!canLaser()) return false;
+    laser = { t: 0, c: null };
+    return true;
   }
 
   // Which scaffold column of crater c the point x stands in.
@@ -150,7 +214,11 @@ export function createStrike() {
     const reach = Math.sin(capAngle(c.level, c.depth)) * c.level * 0.7 / SCAF;
     let n = 0, done = 0;
     for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
-      if (Math.hypot(i + 0.5 - G / 2, j + 0.5 - G / 2) > reach) continue;
+      if (c.trench) {
+        const x = add(sc(c.P, c.level), add(sc(c.T1, (i + 0.5 - G / 2) * SCAF), sc(c.T2, (j + 0.5 - G / 2) * SCAF)));
+        const t = trenchAt(c, nrm(x));
+        if (t.dist * c.level > holeRad(TW, t.depth, c.level) * 0.7) continue;
+      } else if (Math.hypot(i + 0.5 - G / 2, j + 0.5 - G / 2) > reach) continue;
       n++;
       if (c.H[j * G + i] >= c.level - 1e-4) done++;
     }
@@ -166,9 +234,19 @@ export function createStrike() {
     return best;
   }
   // Roughly inside crater c's hole (strike.js keeps no exact shape).
-  const biteIn = (c, x) => Math.acos(Math.min(1, dot(nrm(x), c.P))) < capAngle(Math.hypot(...x), c.depth) * 1.3;
+  function biteIn(c, x) {
+    const r = Math.hypot(...x);
+    if (!c.trench) return Math.acos(Math.min(1, dot(nrm(x), c.P))) < capAngle(r, c.depth) * 1.3;
+    const t = trenchAt(c, nrm(x));
+    return t.dist * r < holeRad(TW, t.depth, r) * 1.3 + 0.01;
+  }
   // A random lattice node inside crater c on the shell of radius f.
   function spotIn(c, f) {
+    if (c.trench) {
+      const Q = pathPoint(c), [q1, q2] = frame3(Q.d);
+      const ang = holeRad(TW, Q.depth, f) / f * 0.6 * Math.sqrt(Math.random());
+      return sc(dirAt(Q.d, q1, q2, ang, Math.random() * Math.PI * 2), f).map((v) => Math.round(v / SCAF) * SCAF);
+    }
     const amax = capAngle(f, c.depth) * 0.6;
     const ang = Math.acos(lerp(1, Math.cos(amax), Math.random()));
     return sc(dirAt(c.P, c.T1, c.T2, ang, Math.random() * Math.PI * 2), f).map((v) => Math.round(v / SCAF) * SCAF);
@@ -210,6 +288,41 @@ export function createStrike() {
       out.misB.set([...mulT(R, at(Math.max(0, e - 0.12))), m.seed], i * 4); // w: its own spin, kept for life
     });
 
+    // The laser: a beam from a fixed point off screen to a fixed spot on
+    // screen. The planet turns under it, so it cuts along a path.
+    out.laserA[3] = 0;
+    if (laser) {
+      laser.t += dt;
+      const I = smooth(laser.t / 0.3) * (1 - smooth((laser.t - LASER_T) / 0.3));
+      const d = nrm(mulT(R, LASER_HIT));
+      if (I > 0.5) {
+        let c = laser.c;
+        if (!c) {
+          const slot = freeSlot();
+          c = laser.c = craters[slot] = {
+            trench: true, lasing: true, P: d, path: [{ d, depth: 0.04 }], fromDepth: 0.04, depth: 0.04, fillF: 0,
+            workers: [], squash: [0, 0, 0], seed: 0, hit: d,
+          };
+          for (let i = 0; i < PER; i++) c.workers.push({ pos: null, tgt: null, next: 0, speed: 3 + Math.random() * 3, delay: Math.random() * 0.8 });
+          restart(c);
+        }
+        const last = c.path[c.path.length - 1];
+        if (c.path.length < NP && Math.acos(Math.min(1, dot(d, last.d))) > 0.03) c.path.push({ d, depth: 0.04 });
+        else last.depth = Math.min(LASER_MAX, last.depth + dt * LASER_RATE);
+        c.depth = c.fromDepth = Math.max(...c.path.map((q) => q.depth));
+        c.P = nrm(c.path.reduce((acc, q) => add(acc, q.d), [0, 0, 0]));
+        c.a = 0; // the repair waits until the beam is off
+      }
+      const c = laser.c;
+      out.laserA.set([...mulT(R, LASER_FROM), I]);
+      out.laserB.set([...mulT(R, LASER_END), TW]);
+      out.laserC.set([...d, 0]);
+      if (laser.t > LASER_T + 0.3) {
+        if (c) { c.lasing = false; restart(c); }
+        laser = null;
+      }
+    }
+
     let shake = 0;
     for (let i = 0; i < NC; i++) {
       const c = craters[i];
@@ -221,7 +334,7 @@ export function createStrike() {
       }
       c.a += dt;
       const { a, P, tl, depth } = c;
-      shake += Math.exp(-a * 6);
+      if (!c.trench) shake += Math.exp(-a * 6);
       const bottom = 1 - depth;
       const dug = lerp(c.fromDepth, depth, 1 - Math.pow(1 - Math.min(1, a / DIG), 3));
       // Both rise from the floor: the scaffold first, then the fill.
@@ -232,9 +345,14 @@ export function createStrike() {
       const fl = tl.FILL_B - tl.FILL_A;
       const rim = smooth(a / 0.2) * (1 - smooth((a - (tl.FILL_A + fl * 0.6)) / (fl * 0.4)));
       out.crA.set([...P, a > tl.FILL_B + 0.3 ? 0 : Math.max(dug, 1e-3)], i * 4);
-      out.crB.set([...c.squash, c.seed], i * 4);
+      if (c.trench) {
+        // For a trench, crB is its bounding sphere; the path goes in its own array.
+        const ext = Math.max(...c.path.map((q) => Math.hypot(...sub(q.d, c.P))));
+        out.crB.set([...sc(c.P, 1 - depth * 0.5), ext + TW * 2.8 + depth * 0.5 + 0.1], i * 4);
+        c.path.forEach((q, k) => out.scafH.set([...q.d, q.depth], (G + Math.floor(k / 6)) * NC * G + i * G + (k % 6) * 4));
+      } else out.crB.set([...c.squash, c.seed], i * 4);
       out.crC.set([scafF, c.fillF, scafAlpha, rim], i * 4);
-      out.crD[i] = a < 3 ? a : -1;
+      out.crD[i] = c.trench ? -10 - c.path.length : a < 3 ? a : -1;
       out.blastP.set([...sc(c.hit, 1.02), 0], i * 4);
 
       // Workers: out of their hatches, along the lattice laying struts at
@@ -285,12 +403,12 @@ export function createStrike() {
       }
       for (let j = 0; j < G; j++) out.scafH.set(c.H.subarray(j * G, j * G + G), j * NC * G + i * G);
 
-      if (a >= tl.END) craters[i] = null;
+      if (a >= tl.END && !c.lasing) { craters[i] = null; }
     }
     const k = 0.007 * Math.min(1.5, shake);
     out.shake = [(Math.random() - 0.5) * k, (Math.random() - 0.5) * k];
     return out;
   }
 
-  return { launch, frame, canLaunch, inFlight: () => missiles.length, active: () => missiles.length > 0 || craters.some(Boolean) };
+  return { launch, fireLaser, canLaser, lasing, frame, canLaunch, inFlight: () => missiles.length, active: () => missiles.length > 0 || craters.some(Boolean) || !!laser };
 }

@@ -30,7 +30,7 @@ uniform vec2 uOffset;   // planet centre on screen (NDC)
 uniform vec4 uCrA[6];   // crater: impact direction xyz, depth (0 = none)
 uniform vec4 uCrB[6];   // crater shape: squash axis * amount, seed
 uniform vec4 uCrC[6];   // scaffold top radius, refill front radius, scaffold alpha, rim strength
-uniform float uCrD[6];  // seconds since its last impact (< 0: blast over)
+uniform float uCrD[6];  // seconds since its last impact (< 0: blast over; <= -10: a laser trench of -10-uCrD path points)
 uniform vec4 uBlastP[6]; // where that impact actually hit (a crater's centre drifts as it's re-hit)
 uniform vec4 uMisA[8];  // missile: position xyz, alpha
 uniform vec4 uMisB[8];  // missile: where it was a moment ago; w its spin seed
@@ -38,7 +38,12 @@ uniform vec4 uWk[48];   // workers: xyz, alpha
 uniform vec4 uWkT[48];  // where the strut each worker is laying began, 1 while laying
 uniform vec4 uHole[48]; // each worker's hatch: direction xyz, how open
 uniform float uClock;   // strike clock (stops when paused)
-uniform sampler2D uScafH; // how high the crew has built the scaffold, per lattice column (24×24 per crater, NEAREST)
+uniform vec4 uLaserA;   // laser beam from (planet space), intensity
+uniform vec4 uLaserB;   // laser beam to (well into the rock: depth-tested), width
+uniform vec4 uLaserC;   // where the beam meets the ground
+uniform sampler2D uScafH; // how high the crew has built the scaffold, per lattice column (24×24 per crater, NEAREST);
+                          // rows 24-26: each trench's path, 6 points (direction xyz, depth) per row
+const float TRENCH_W = 0.07; // strike.js TW
 uniform float uPix;     // NDC units per pixel
 
 const float PI = 3.14159265;
@@ -119,7 +124,39 @@ float fillNoise(vec3 c, float depth) {
 // into an oval along a random axis, its outline lobed and its floor uneven,
 // so no two blasts leave the same hole. > 0 inside (roughly the distance
 // to its wall).
+// The laser's trench: the same paraboloid profile as a crater, swept along
+// its path, each stretch as deep as the beam lingered there.
+vec4 pathPt(int i, int k) {
+  ivec2 t = ivec2(i * 24 + (k % 6) * 4, 24 + k / 6);
+  return vec4(texelFetch(uScafH, t, 0).r, texelFetch(uScafH, t + ivec2(1, 0), 0).r,
+              texelFetch(uScafH, t + ivec2(2, 0), 0).r, texelFetch(uScafH, t + ivec2(3, 0), 0).r);
+}
+float trenchEdge(vec3 c, int i) {
+  float r = length(c);
+  vec3 dn = c / max(r, 1e-4);
+  float W = TRENCH_W;
+  int n = int(-10.0 - uCrD[i]);
+  float best = -9.0;
+  vec4 B = pathPt(i, 0);
+  for (int k = 0; k < 15; k++) {
+    if (k >= max(n - 1, 1)) break;
+    vec4 A = B;
+    B = pathPt(i, min(k + 1, n - 1));
+    vec3 e = B.xyz - A.xyz;
+    float s = clamp(dot(dn - A.xyz, e) / max(dot(e, e), 1e-8), 0.0, 1.0);
+    float dist = length(dn - A.xyz - e * s) * r;
+    float depth = mix(A.w, B.w, s), bottom = 1.0 - depth;
+    float rad = W * sqrt(clamp((r - bottom) / depth, 0.0, 1.6));
+    best = max(best, rad - dist - max(bottom - r, 0.0));
+  }
+  return best + (noise(c * 6.0) - 0.5) * 0.008;
+}
+bool isTrench(int i) { return uCrD[i] <= -10.0; }
+// Width of hole i at the surface.
+float holeW(int i) { return isTrench(i) ? TRENCH_W : craterW(uCrA[i].w); }
+
 float biteEdge(vec3 c, int i) {
+  if (isTrench(i)) return trenchEdge(c, i);
   vec4 A = uCrA[i], B = uCrB[i];
   float depth = A.w;
   float al = dot(c, A.xyz);
@@ -135,6 +172,7 @@ float biteEdge(vec3 c, int i) {
 }
 // Bounding sphere of crater i, rim and scorch included, for the ray tests.
 vec4 biteBound(int i) {
+  if (isTrench(i)) return uCrB[i]; // strike.js works it out
   float depth = uCrA[i].w, W = craterW(depth);
   return vec4(uCrA[i].xyz * (1.0 - depth * 0.5 + 0.03), length(vec2(depth * 0.5 + 0.1, W * 2.6)) + 0.03);
 }
@@ -305,8 +343,8 @@ float surfaceR(vec3 d, out vec4 A) {
   for (int i = 0; i < NC; i++) {
     // Ejecta thrown up into a ragged ring just outside each crater's lip.
     if ((gMask & (1 << i)) == 0 || uCrC[i].w <= 0.0) continue;
-    float W = craterW(uCrA[i].w);
-    if (dot(d, uCrA[i].xyz) < cos(W * 1.6 + 0.05)) continue; // well clear of this one
+    float W = holeW(i);
+    if (!isTrench(i) && dot(d, uCrA[i].xyz) < cos(W * 1.6 + 0.05)) continue; // well clear of this one
     float x = -biteEdge(d, i) / (W * 0.5);
     if (x > -0.3 && x < 1.0) r += uCrC[i].w * 0.05 * W * smoothstep(-0.3, 0.05, x) * (1.0 - smoothstep(0.05, 1.0, x)) * (0.7 + 0.6 * noise(d * 4.0));
   }
@@ -639,6 +677,38 @@ vec3 bomb(vec3 n, vec3 q, vec3 rd, float seed, float px) {
 vec3 fx(vec3 ro, vec3 rd, float tStop) {
   vec3 c = vec3(0.0);
   float pxA = uZoom * uPix / 1.6;
+  // The orbital laser: a white-hot core in a red-orange sheath, flickering,
+  // with a blinding splash where it meets the ground.
+  if (uLaserA.w > 0.0) {
+    float I = uLaserA.w;
+    vec3 a = uLaserA.xyz, ab = uLaserB.xyz - a, w0 = ro - a;
+    float bb = dot(rd, ab), cc = dot(ab, ab), dd = dot(rd, w0), ee = dot(ab, w0);
+    float den = cc - bb * bb;
+    float s = clamp(den > 1e-9 ? (ee - bb * dd) / den : 1.0, 0.0, 1.0);
+    vec3 q = a + ab * s;
+    float t = dot(q - ro, rd);
+    if (t > 0.0 && t < tStop + 0.01) {
+      float dist = length(ro + rd * t - q), px = t * pxA;
+      float flick = 0.85 + 0.15 * sin(uClock * 60.0 + s * 40.0);
+      float wCore = max(px * 2.0, 0.011 * I), wSheath = max(px * 4.0, 0.035 * I);
+      float core = 1.0 - smoothstep(wCore * 0.5, wCore, dist);
+      float sheath = exp(-dist / wSheath);
+      c += (vec3(1.0, 0.97, 0.9) * core * 1.4 + vec3(1.0, 0.25, 0.08) * sheath * 0.9) * I * flick;
+    }
+    vec3 P = uLaserC.xyz;
+    float tp = dot(P - ro, rd);
+    if (tp > 0.0 && tp < tStop + 0.08) {
+      float d = length(ro + rd * tp - P), px = tp * pxA;
+      float R = 0.045 + 0.012 * sin(uClock * 37.0);
+      c += (vec3(1.0, 0.9, 0.7) * exp(-d / (R * 0.4)) + vec3(1.0, 0.4, 0.1) * exp(-d / R) * 0.8) * I;
+      // Sparks: a crackle of bright points round the splash.
+      vec3 v = (ro + rd * tp - P) * uInvRot;
+      vec2 g = floor(v.xy / (px * 3.0));
+      float sp = hash3(vec3(g, floor(uClock * 24.0)));
+      c += vec3(1.0, 0.7, 0.3) * step(0.985, sp) * exp(-d / (R * 2.0)) * 2.0 * I;
+    }
+    c += vec3(1.0, 0.5, 0.25) * 0.05 * I; // the whole sky lit a little
+  }
   for (int i = 0; i < NM; i++) {
     vec4 M = uMisA[i];
     if (M.w <= 0.0) continue;
@@ -1060,7 +1130,7 @@ void main() {
     float burn = 0.0;
     for (int i = 0; i < NC; i++) {
       if ((gMask & (1 << i)) == 0 || uCrC[i].w <= 0.0) continue;
-      float W = craterW(uCrA[i].w);
+      float W = holeW(i);
       burn = max(burn, uCrC[i].w * (1.0 - smoothstep(0.0, W * 0.9, -biteEdge(up, i) + (noise(up * 6.0) - 0.5) * W * 0.4)));
     }
     if (burn > 0.0) {

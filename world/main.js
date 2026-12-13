@@ -108,12 +108,34 @@ export function mountWorld(root) {
   const strikeBtn = root.querySelector("[data-world-strike]");
   const strikeCap = strikeBtn?.querySelector(".cap");
   let lastView = null, strikePhase = null;
-  strikeBtn?.addEventListener("click", () => {
+  const fireBomb = () => {
     if (!lastView || !renderer.ready()) return;
     if (strike.launch(lastView.rot)) {
       spin = [0, 0, 0]; homing = null;
       if (speedKey === "pause") setSpeed(resumeKey); // a strike needs the clock running
     }
+  };
+  strikeBtn?.addEventListener("click", fireBomb);
+
+  // Orbital laser: four seconds from a fixed point; the planet turns under
+  // it and it cuts a trench. One beam at a time, no cooldown.
+  const laserBtn = root.querySelector("[data-world-laser]");
+  const laserCap = laserBtn?.querySelector(".cap");
+  let laserState = null;
+  const fireLaser = () => {
+    if (!renderer.ready() || !strike.fireLaser()) return;
+    spin = [0, 0, 0]; homing = null;
+    if (speedKey === "pause") setSpeed(resumeKey);
+  };
+  laserBtn?.addEventListener("click", fireLaser);
+  // Keys: B drops a bomb, L fires the laser.
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const k = e.key.toLowerCase();
+    if (k === "b") fireBomb();
+    else if (k === "l") fireLaser();
   });
 
   // How far the planet is washed toward the aquamarine phosphor
@@ -162,11 +184,15 @@ export function mountWorld(root) {
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
   // Trackpad pinch arrives as ctrl+wheel (Chrome, Firefox, Edge) or as
-  // gesture events (Safari). A plain wheel still scrolls the page.
+  // gesture events (Safari). On desktop a plain wheel zooms too, except
+  // scrolling down when already all the way out, which scrolls the page.
+  const finePointer = matchMedia("(pointer: fine)");
   canvas.addEventListener("wheel", (e) => {
-    if (!e.ctrlKey) return;
+    if (!e.ctrlKey && !finePointer.matches) return;
+    if (!e.ctrlKey && e.deltaY > 0 && zoomTarget <= 1.001) return;
     e.preventDefault();
-    zoomTarget = clamp(zoomTarget * Math.exp(-e.deltaY * 0.01), 1, 5);
+    const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+    zoomTarget = clamp(zoomTarget * Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), 1, 5);
   }, { passive: false });
   let gestureStart = 1;
   canvas.addEventListener("gesturestart", (e) => { e.preventDefault(); gestureStart = zoomTarget; });
@@ -218,6 +244,10 @@ export function mountWorld(root) {
         const e = homing.t * homing.t * (3 - 2 * homing.t);
         rot = slerp(homing.from, HOME, e);
         if (homing.t >= 1) homing = null;
+      } else if (speedKey !== "pause" && strike.lasing()) {
+        // The laser holds still on screen while the planet turns under it,
+        // so it cuts a trench.
+        rot = qnorm(qmul(rot, qaxis([0, 1, 0], dt * 0.12)));
       } else if (spinning && speedKey !== "pause" && !strike.active()) {
         // Slow turn about the planet's own axis.
         rot = qnorm(qmul(rot, qaxis([0, 1, 0], dt * (reduced ? 0.02 : 0.06) / zoom)));
@@ -228,6 +258,14 @@ export function mountWorld(root) {
 
     const R = qmat(rot);
     const k = strike.frame(speedKey === "pause" ? 0 : dt, R);
+    if (laserBtn) {
+      const st = strike.lasing() ? "FIRING" : "LASER";
+      if (st !== laserState) {
+        laserState = st;
+        laserBtn.disabled = st !== "LASER";
+        if (laserCap) laserCap.textContent = st;
+      }
+    }
     if (strikeBtn) {
       const n = strike.inFlight();
       if (n !== strikePhase) {
