@@ -94,6 +94,7 @@ const float SCAF = 0.02;    // scaffold lattice spacing
 const int NC = 6, NM = 8, NW = 48; // strike.js NC, NM, NW
 
 int gMask = 0; // craters this pixel's ray passes near (bit per crater)
+float gCover = 0.0; // how much of this pixel fx() covers with something solid (a bomb)
 
 // Width of a crater's mouth for its depth (strike.js craterW).
 float craterW(float depth) { float x = clamp(depth / 0.7, 0.0, 1.0); return 0.16 + 0.16 * x * x * (3.0 - 2.0 * x); }
@@ -504,8 +505,11 @@ vec3 shock(vec3 up) {
   return c;
 }
 
-// The bomb: a gunmetal sphere seamed with panel lines, spinning as it
-// falls, a band of orange running lights blinking round its middle.
+// The bomb: a dark armoured sphere, spinning as it falls. Plated in
+// staggered panels of slightly different tone, some recessed, seams lit
+// faintly from inside; rivets at the panel corners, vent slats on a few
+// plates, a glowing orange seam round its middle with a chase of running
+// lights, and beacons blinking at the poles.
 vec3 bomb(vec3 n, vec3 rd, float seed, float px) {
   float T = uClock;
   // Spin about a tilted axis.
@@ -514,30 +518,59 @@ vec3 bomb(vec3 n, vec3 rd, float seed, float px) {
   float tl = 0.35, ct = cos(tl), st = sin(tl);
   q = vec3(q.x, ct * q.y - st * q.z, st * q.y + ct * q.z);
   float lat = asin(clamp(q.y, -1.0, 1.0)), lon = atan(q.z, q.x);
-  // Metal: dark, with a hard sun glint and a cool rim.
-  float diff = max(dot(n, uSun), 0.0);
-  vec3 h = normalize(uSun - rd);
-  float spec = pow(max(dot(n, h), 0.0), 60.0);
-  float fres = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
-  vec3 col = vec3(0.07, 0.08, 0.09) + vec3(0.22, 0.24, 0.27) * diff + vec3(1.0, 0.95, 0.9) * spec * 0.9 + vec3(0.3, 0.6, 0.75) * fres * 0.35;
-  // Panel seams: latitude bands and staggered meridians.
-  float band = lat / 0.35;
+
+  // Panels: latitude bands, each split into staggered plates.
+  float band = lat / 0.3;
   float row = floor(band);
-  float mer = lon / 0.5236 + row * 0.5;
+  float perRow = max(4.0, floor(12.0 * cos((row + 0.5) * 0.3) + 0.5)); // fewer plates near the poles
+  float mer = (lon / 6.2832 + 0.5) * perRow + row * 0.5;
+  vec2 cell = vec2(floor(mer), row);
+  vec2 f = vec2(fract(mer), fract(band));
+  float h = hash3(vec3(cell, seed * 13.0));
   float fwB = max(fwidth(band), 1e-3), fwM = max(fwidth(mer), 1e-3);
-  float seam = max(1.0 - smoothstep(0.4, 1.3, (0.5 - abs(fract(band) - 0.5)) / fwB),
-             1.0 - smoothstep(0.4, 1.3, (0.5 - abs(fract(mer) - 0.5)) / fwM));
-  col *= 1.0 - 0.6 * seam;
-  col += vec3(0.25, 0.85, 1.0) * seam * 0.08;
-  // Orange running lights round the equator, blinking in a chase, and two
-  // steady beacons at the poles.
-  float ring = 1.0 - smoothstep(0.05, 0.1, abs(lat));
-  float slot = floor(lon / 0.785);
-  float blink = step(0.5, fract(T * 2.2 - slot * 0.125 + seed));
-  float cell = 1.0 - smoothstep(0.18, 0.3, abs(fract(lon / 0.785) - 0.5));
-  vec3 orange = vec3(1.0, 0.45, 0.08);
-  col += orange * ring * cell * (0.25 + 1.6 * blink);
-  col += orange * (1.0 - smoothstep(0.06, 0.12, abs(abs(lat) - 1.45))) * (0.6 + 0.6 * step(0.5, fract(T * 1.3 + seed)));
+  vec2 e = vec2((0.5 - abs(f.x - 0.5)) / fwM, (0.5 - abs(f.y - 0.5)) / fwB); // pixels to the plate edge
+  float seam = 1.0 - smoothstep(0.5, 1.4, min(e.x, e.y));
+  float recess = step(0.72, h); // a few plates sit lower and darker
+
+  // Metal: dark gunmetal, each plate its own tone, brushed along its length.
+  vec3 metal = vec3(0.045, 0.05, 0.058) * (0.75 + 0.5 * h) * (1.0 - 0.45 * recess);
+  metal *= 0.9 + 0.2 * noise(vec3(mer * 3.0, band * 40.0, seed));
+  float diff = max(dot(n, uSun), 0.0);
+  vec3 hv = normalize(uSun - rd);
+  float rough = mix(40.0, 120.0, h);
+  float spec = pow(max(dot(n, hv), 0.0), rough) * (0.5 + 0.5 * (1.0 - recess));
+  float fres = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+  vec3 col = metal * (0.35 + 1.4 * diff) + vec3(0.85, 0.82, 0.78) * spec * 0.55 + vec3(0.2, 0.4, 0.55) * fres * 0.18;
+
+  // Seams: dark grooves with a faint hot glow down in them.
+  col = mix(col, vec3(0.01), seam * 0.85) + vec3(1.0, 0.35, 0.05) * seam * 0.05;
+  // A bevel catching the light along each plate's upper edge.
+  col += vec3(0.25) * (1.0 - smoothstep(0.5, 1.6, e.y)) * step(0.5, f.y) * diff * (1.0 - seam) * 0.35;
+  // Rivets at the plate corners.
+  vec2 rc = min(f, 1.0 - f) / vec2(fwM, fwB);
+  float rivet = 1.0 - smoothstep(1.0, 1.8, length(rc - vec2(2.4)));
+  col += vec3(0.4, 0.42, 0.45) * rivet * (0.3 + 0.7 * diff);
+  // Vent slats on some plates.
+  if (h > 0.45 && h < 0.6 && abs(lat) < 1.1) {
+    float slat = abs(fract(f.y * 5.0) - 0.5) * 2.0;
+    float inPlate = step(0.2, f.x) * step(f.x, 0.8) * step(0.2, f.y) * step(f.y, 0.8);
+    col = mix(col, vec3(0.005), inPlate * (1.0 - smoothstep(0.35, 0.6, slat)) * 0.9);
+    col += vec3(1.0, 0.4, 0.06) * inPlate * (1.0 - smoothstep(0.2, 0.5, slat)) * 0.08 * (0.6 + 0.4 * sin(T * 5.0 + h * 20.0));
+  }
+
+  // The equator: a glowing orange seam, with running lights chasing round it.
+  vec3 orange = vec3(1.0, 0.42, 0.06);
+  float eq = 1.0 - smoothstep(0.02, 0.045, abs(lat));
+  col = mix(col, orange * 0.6, eq * 0.8);
+  float slot = floor(lon / 0.524);
+  float lamp = (1.0 - smoothstep(0.15, 0.3, abs(fract(lon / 0.524) - 0.5))) * (1.0 - smoothstep(0.05, 0.09, abs(lat)));
+  float blink = step(0.55, fract(T * 2.2 - slot * 0.083 + seed));
+  col += orange * lamp * (0.15 + 1.8 * blink);
+  // Scattered warning pips on a few plates, each on its own beat.
+  float pip = (1.0 - smoothstep(0.08, 0.16, length(f - 0.5))) * step(0.9, h);
+  col += orange * pip * step(0.6, fract(T * 1.7 + h * 7.0)) * 1.2;
+  // Pole beacons.
+  col += orange * (1.0 - smoothstep(0.06, 0.12, abs(abs(lat) - 1.45))) * (0.3 + 1.0 * step(0.5, fract(T * 1.3 + seed)));
   return col;
 }
 
@@ -567,7 +600,10 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
     vec2 tb = sphere(ro - Mc, rd, BR);
     if (tb.x > 0.0 && tb.x < tStop) {
       vec3 n = normalize(ro + rd * tb.x - Mc);
+      // Solid: it hides the planet and the trail behind it.
       c = bomb(n, rd, float(i) * 0.37, tb.x * pxA) * M.w;
+      gCover = max(gCover, M.w);
+      tStop = min(tStop, tb.x);
     } else {
       float tc = dot(Mc - ro, rd);
       if (tc > 0.0 && tc < tStop) {
@@ -650,7 +686,7 @@ void main() {
   vec3 glow = dmin > 1.0 ? vec3(0.2, 0.85, 1.0) * (exp(-pow((dmin - 1.018) / 0.0035, 2.0)) * 0.9 + exp(-(dmin - 1.0) / 0.035) * 0.1)
                            * (0.3 + 0.7 * sunSide) : vec3(0.0);
 
-  if (tOuter.x < 0.0) { outColor = vec4(gradeOut(glow + fx(ro, rd, 1e9)), 1.0); return; }
+  if (tOuter.x < 0.0) { vec3 f = fx(ro, rd, 1e9); outColor = vec4(gradeOut(glow * (1.0 - gCover) + f), 1.0); return; }
 
   vec2 tShell = sphere(ro, rd, uMaxR);
   vec2 tSea = sphere(ro, rd, 1.0);
@@ -971,7 +1007,8 @@ void main() {
     vec2 tb = sphere(ro - bb.xyz, rd, bb.w);
     col += scaffold(ro, rd, max(tb.x, 0.0), min(tStop, tb.y), i);
   }
-  col += fx(ro, rd, tStop);
+  vec3 f = fx(ro, rd, tStop);
+  col = col * (1.0 - gCover) + f;
 
   outColor = vec4(gradeOut(col), 1.0);
 }`;

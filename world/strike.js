@@ -20,7 +20,7 @@ const DEPTH_PER = 0.15;                // how deep one missile digs (planet radi
 const MAX_DEPTH = 0.8;                 // past the core's top (1 - 0.34)
 const FLIGHT = 1.1;                    // seconds from launch to impact
 const DIG = 0.45;                      // seconds the blast takes to open the crater
-const AIM = 0.6;                       // radians off the planet's face a missile may land
+const AIM = 0.25;                      // radians off the planet's face a missile may land
 const SCAF = 0.02;                     // scaffold lattice spacing (shaders.js SCAF)
 const WALK = 0.07;                     // worker speed, planet radii per second
 
@@ -71,7 +71,7 @@ export function createStrike() {
     if (!canLaunch()) return false;
     const face = mulT(R, [0, 0, 1]);
     const [t1, t2] = frame3(face);
-    const ang = Math.acos(lerp(1, Math.cos(AIM), Math.random())); // even over the cap
+    const ang = AIM * Math.pow(Math.random(), 1.5); // bunched toward the middle
     missiles.push({ t: 0, P: dirAt(face, t1, t2, ang, Math.random() * Math.PI * 2) });
     return true;
   }
