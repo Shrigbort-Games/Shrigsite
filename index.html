@@ -73,29 +73,24 @@
     .key:focus-visible, .speeds button:focus-visible { outline: 2px dashed #f2f2f2; outline-offset: 3px; }
     .world-debug { position: absolute; top: 8px; right: 8px; margin: 0; font-size: 12px; color: #7f7; background: rgba(0,0,0,.6); padding: 6px 8px; }
     @media (max-width: 700px) {
-      .hero-text { padding-top: 9vh; }
-      /* Phones: the controls get their own strip under the planet instead of
-         covering it. The canvas re-measures itself every frame. */
-      .hero { height: 92svh; display: grid; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
-      .hero canvas, .hero-text { grid-area: 1 / 1; }
-      .hero canvas { position: relative; inset: auto; }
-      .hero-text { align-self: start; }
-      .world-bar { position: static; grid-row: 2; padding: 12px 0 16px; gap: 10px; }
-      .clock { flex-basis: 100%; }
-      .bar-right { gap: 8px; }
-      .key, .speeds button { height: 34px; min-width: 38px; padding: 0 8px; }
-      .recenter, .key.icon { width: 34px; min-width: 34px; }
-      .speeds { gap: 6px; }
+      /* Phones: title, planet and controls stack in their own rows, so the
+         title never sits on the planet and the readout follows it closely.
+         The canvas re-measures itself every frame. */
+      .hero { height: auto; min-height: 0; display: grid; grid-template-rows: auto auto auto; grid-template-columns: minmax(0, 1fr); }
+      .hero-text { grid-area: 1 / 1; padding-top: 28px; }
+      .hero canvas { grid-area: 2 / 1; position: relative; inset: auto; height: auto; aspect-ratio: 1 / 1; }
+      .world-bar { position: static; grid-row: 3; padding: 0 0 28px; }
+      .key, .speeds button { height: 36px; }
     }
-    .mark { margin: 0; font-family: var(--pixel); font-weight: 400; font-size: clamp(22px, 4.4vw, 40px); letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15; color: #c8fff0; text-shadow: 0 0 18px rgba(127, 255, 212, .25); position: relative; isolation: isolate; }
+    .mark { margin: 0; font-family: var(--pixel); font-weight: 400; font-size: clamp(22px, 3.4vw, 52px); letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15; color: #5fe3a6; text-shadow: 0 0 18px rgba(95, 227, 166, .22); position: relative; isolation: isolate; }
     /* The title's depth: a solid deep-teal extrusion, and over it the same
        extrusion cut through a tiled pixel-asterisk mask, so its sides are
        shaded in like old ASCII art. The front face stays clean. */
     .mark::before, .mark::after { content: attr(data-text); position: absolute; inset: 0; color: transparent; pointer-events: none; }
     .mark::after { z-index: -2; text-shadow: 0.022em 0.022em 0 #0b2420, 0.044em 0.044em 0 #0b2420, 0.066em 0.066em 0 #0b2420, 0.088em 0.088em 0 #0b2420, 0.110em 0.110em 0 #0b2420, 0.132em 0.132em 0 #0b2420, 0.154em 0.154em 0 #0b2420, 0.176em 0.176em 0 #0b2420, 0.198em 0.198em 0 #0b2420, 0.220em 0.220em 0 #0b2420, 0.242em 0.242em 0 #0b2420, 0.264em 0.264em 0 #0b2420; }
-    .mark::before { z-index: -1; text-shadow: 0.022em 0.022em 0 #2e9c84, 0.044em 0.044em 0 #2e9c84, 0.066em 0.066em 0 #2e9c84, 0.088em 0.088em 0 #2e9c84, 0.110em 0.110em 0 #2e9c84, 0.132em 0.132em 0 #2e9c84, 0.154em 0.154em 0 #2e9c84, 0.176em 0.176em 0 #2e9c84, 0.198em 0.198em 0 #2e9c84, 0.220em 0.220em 0 #2e9c84, 0.242em 0.242em 0 #2e9c84, 0.264em 0.264em 0 #2e9c84;
+    .mark::before { z-index: -1; text-shadow: 0.022em 0.022em 0 #1d7058, 0.044em 0.044em 0 #1d7058, 0.066em 0.066em 0 #1d7058, 0.088em 0.088em 0 #1d7058, 0.110em 0.110em 0 #1d7058, 0.132em 0.132em 0 #1d7058, 0.154em 0.154em 0 #1d7058, 0.176em 0.176em 0 #1d7058, 0.198em 0.198em 0 #1d7058, 0.220em 0.220em 0 #1d7058, 0.242em 0.242em 0 #1d7058, 0.264em 0.264em 0 #1d7058;
       -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1'/%3E%3Crect x='2' y='0' width='1' height='1'/%3E%3Crect x='4' y='0' width='1' height='1'/%3E%3Crect x='1' y='1' width='1' height='1'/%3E%3Crect x='2' y='1' width='1' height='1'/%3E%3Crect x='3' y='1' width='1' height='1'/%3E%3Crect x='0' y='2' width='1' height='1'/%3E%3Crect x='1' y='2' width='1' height='1'/%3E%3Crect x='2' y='2' width='1' height='1'/%3E%3Crect x='3' y='2' width='1' height='1'/%3E%3Crect x='4' y='2' width='1' height='1'/%3E%3Crect x='1' y='3' width='1' height='1'/%3E%3Crect x='2' y='3' width='1' height='1'/%3E%3Crect x='3' y='3' width='1' height='1'/%3E%3Crect x='0' y='4' width='1' height='1'/%3E%3Crect x='2' y='4' width='1' height='1'/%3E%3Crect x='4' y='4' width='1' height='1'/%3E%3C/svg%3E") 0 0 / 6px 6px; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1'/%3E%3Crect x='2' y='0' width='1' height='1'/%3E%3Crect x='4' y='0' width='1' height='1'/%3E%3Crect x='1' y='1' width='1' height='1'/%3E%3Crect x='2' y='1' width='1' height='1'/%3E%3Crect x='3' y='1' width='1' height='1'/%3E%3Crect x='0' y='2' width='1' height='1'/%3E%3Crect x='1' y='2' width='1' height='1'/%3E%3Crect x='2' y='2' width='1' height='1'/%3E%3Crect x='3' y='2' width='1' height='1'/%3E%3Crect x='4' y='2' width='1' height='1'/%3E%3Crect x='1' y='3' width='1' height='1'/%3E%3Crect x='2' y='3' width='1' height='1'/%3E%3Crect x='3' y='3' width='1' height='1'/%3E%3Crect x='0' y='4' width='1' height='1'/%3E%3Crect x='2' y='4' width='1' height='1'/%3E%3Crect x='4' y='4' width='1' height='1'/%3E%3C/svg%3E") 0 0 / 6px 6px; }
-    .about { margin: 22px 0 0; max-width: 520px; color: #c8fff0; font-weight: 700; font-size: 22px; text-shadow: 2px 2px 0 #000, 0 0 10px #000, 0 0 18px rgba(0, 0, 0, .8); }
+    .about { margin: 22px 0 0; max-width: 520px; color: #5fe3a6; font-weight: 700; font-size: 22px; text-shadow: 2px 2px 0 #000, 0 0 10px #000, 0 0 18px rgba(0, 0, 0, .8); }
 
     .feed { padding: 64px 0 96px; }
     .label { margin: 0 0 24px; color: var(--muted); font-family: var(--pixel); font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; }
@@ -176,8 +171,48 @@
     .side .tick { padding-inline: 14px; }
     .side-r .tick { text-align: right; }
     .side .readout .r { gap: 6px; }
+    .side .readout .rows { display: grid; gap: 4px; }
+    .dd { position: relative; margin-top: 3px; }
+    .dd-scan { height: 6px; overflow: hidden; border-block: 1px solid var(--vline); }
+    .dd-scan span { position: absolute; top: 0; bottom: 0; width: 24%; background: linear-gradient(90deg, transparent, var(--amber), #fff3c4, var(--amber), transparent); animation: dd-scan 3s ease-in-out infinite alternate; }
+    @keyframes dd-scan { from { left: -24%; } to { left: 100%; } }
+    .dd-load { height: 6px; border: 1px solid var(--vline); }
+    .dd-load span { display: block; height: 100%; background: repeating-linear-gradient(90deg, var(--cyan) 0 3px, transparent 3px 5px); transition: width .4s steps(3); }
+    .dd-meter { display: flex; align-items: flex-end; gap: 2px; height: 14px; }
+    .dd-meter i { flex: 1; background: var(--amber); transition: height .35s ease-out; }
+    .dd-meter i:nth-child(5n) { background: var(--cyan); }
+    .dd-lamps { display: flex; gap: 5px; height: 6px; }
+    .dd-lamps i { width: 6px; height: 6px; background: var(--amber); opacity: .2; animation: dd-blink 1.6s steps(1) infinite; }
+    .dd-lamps i:nth-child(3n) { background: var(--cyan); } .dd-lamps i:nth-child(7) { background: #ff4f3a; }
+    @keyframes dd-blink { 0% { opacity: .2; } 50% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .dd-scan span, .dd-lamps i { animation: none; } }
     .side .tick { position: relative; font-family: var(--pixel); font-size: 7px; letter-spacing: .1em; color: var(--vline); white-space: pre; line-height: 1.6; }
     @media (max-width: 1240px) { .side { display: none; } }
+
+    /* The keys: one cyan-outlined rectangle split into cells, not separate
+       buttons. On phones it hangs flush under the readout, the same width. */
+    .bar-right { display: flex; flex-wrap: nowrap; gap: 0; border: 1px solid var(--cyan); background: #000; }
+    .bar-right .speeds { display: flex; gap: 0; }
+    .bar-right .key, .bar-right .speeds button { border: 0; border-left: 1px solid var(--cyan); box-shadow: none; background: #000; height: 36px; }
+    .bar-right > :first-child { border-left: 0; }
+    .bar-right .key:active, .bar-right .speeds button:active { transform: none; box-shadow: none; }
+    .bar-right .key:hover, .bar-right .speeds button:hover { background: rgba(70, 220, 255, .14); color: #c8f4ff; border-color: var(--cyan); }
+    .bar-right .key[aria-pressed="true"], .bar-right .speeds button[aria-pressed="true"] { transform: none; box-shadow: none; background: var(--cyan); color: #000; }
+    .bar-right .key:focus-visible, .bar-right .speeds button:focus-visible { outline-offset: -4px; }
+    @media (max-width: 700px) {
+      .mark { margin-top: 0; }
+      .about { margin-top: 10px; font-size: 18px; }
+      .world-bar { display: grid; grid-template-columns: minmax(0, max-content); gap: 0; justify-content: start; }
+      .world-bar .readout { margin: 0; }
+      .bar-right { border-top: 0; }
+      .bar-right > *, .bar-right .speeds > * { flex: 1 1 0; width: auto; min-width: 0; }
+      .bar-right .speeds { flex: 2 1 0; }
+    }
+
+    /* Wide screens: the title and readout anchor at the left, just inside
+       the side instruments, instead of floating in a narrow centred column. */
+    @media (min-width: 701px) { .hero .wrap { width: auto; margin-inline: 48px; } }
+    @media (min-width: 1241px) { .hero .wrap { margin-inline: calc(clamp(120px, 12vw, 200px) + 56px); } }
   </style>
 </head>
 <body>
@@ -240,23 +275,77 @@
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const cells = (k, n) => `<i class="on">${"▮".repeat(k)}</i><i class="off">${"▮".repeat(n - k)}</i>`;
 
-    function block(rows) {
+    // Moving doodads for the readouts, after 70s film computer panels:
+    // a sweeping scanner, a loading bar, a level meter, blinking lamps.
+    function doodad() {
+      const kind = pick("SLMB");
+      const d = document.createElement("div");
+      let tick = () => {};
+      if (kind === "S") {
+        d.className = "dd dd-scan";
+        d.innerHTML = "<span></span>";
+        d.firstChild.style.animationDuration = (2.5 + Math.random() * 3).toFixed(1) + "s";
+      } else if (kind === "L") {
+        d.className = "dd dd-load";
+        d.innerHTML = "<span></span>";
+        let p = Math.random(), hold = 0;
+        tick = () => {
+          if (hold > 0) { hold--; return; }
+          p += Math.random() * .07;
+          if (p >= 1) { p = 0; hold = 4; d.firstChild.style.transition = "none"; d.firstChild.style.width = "100%"; return; }
+          d.firstChild.style.transition = "";
+          d.firstChild.style.width = (p * 100).toFixed(0) + "%";
+        };
+      } else if (kind === "M") {
+        d.className = "dd dd-meter";
+        d.innerHTML = "<i></i>".repeat(14);
+        const hs = Array.from({ length: 14 }, () => Math.random());
+        tick = () => hs.forEach((h, i) => { hs[i] = h * .55 + Math.random() * .45; d.children[i].style.height = (15 + hs[i] * 85).toFixed(0) + "%"; });
+      } else {
+        d.className = "dd dd-lamps";
+        d.innerHTML = "<i></i>".repeat(9);
+        for (const l of d.children) { l.style.animationDuration = (.8 + Math.random() * 2.6).toFixed(2) + "s"; l.style.animationDelay = (-Math.random() * 3).toFixed(2) + "s"; }
+      }
+      tick();
+      return { el: d, tick };
+    }
+
+    // A readout box: made-up labels whose values tick over a character at a
+    // time, little bar meters that drift, and maybe a doodad underneath.
+    function block(rows, withDoodad = true) {
       const el = document.createElement("div");
       el.className = "readout";
-      const spec = Array.from({ length: rows }, (_, i) => ({ k: word(3 + (i % 3)), c: "c" + (1 + Math.floor(Math.random() * 6)), bar: Math.random() < .5, f: Math.random() }));
+      const list = document.createElement("div");
+      list.className = "rows";
+      el.append(list);
+      const spec = Array.from({ length: rows }, (_, i) => ({ k: word(3 + (i % 3)), v: num(4), c: "c" + (1 + Math.floor(Math.random() * 6)), bar: Math.random() < .5, f: Math.random() }));
+      const dd = withDoodad ? doodad() : null;
+      if (dd) el.append(dd.el);
       const draw = () => {
-        el.innerHTML = spec.map((r) => `<span class="r ${r.c}"><b>${r.k}</b>${num(4)}${r.bar ? " " + cells(Math.round(r.f * 4), 4) : ""}</span>`).join("");
+        list.innerHTML = spec.map((r) => `<span class="r ${r.c}"><b>${r.k}</b>${r.v}${r.bar ? " " + cells(Math.round(r.f * 4), 4) : ""}</span>`).join("");
       };
-      const tick = () => { spec.forEach((r) => { r.f = Math.min(1, Math.max(0, r.f + (Math.random() - .5) * .3)); }); draw(); };
+      const tick = () => {
+        for (const r of spec) {
+          if (Math.random() < .35) { const j = Math.floor(Math.random() * 4); r.v = r.v.slice(0, j) + pick("0123456789ABCDEF") + r.v.slice(j + 1); }
+          r.f = Math.min(1, Math.max(0, r.f + (Math.random() - .5) * .25));
+        }
+        draw();
+        dd?.tick();
+      };
       draw();
       return { el, tick };
     }
     function ticks() {
       const el = document.createElement("div");
       el.className = "tick";
-      const draw = () => { el.textContent = Array.from({ length: 4 }, (_, i) => `${i % 2 ? "+--" : "|--"} ${word(2)}.${num(3)}`).join("\n"); };
+      const lines = Array.from({ length: 4 }, (_, i) => `${i % 2 ? "+--" : "|--"} ${word(2)}.${num(3)}`);
+      const draw = () => { el.textContent = lines.join("\n"); };
+      const tick = () => {
+        if (Math.random() < .5) { const i = Math.floor(Math.random() * 4); lines[i] = `${i % 2 ? "+--" : "|--"} ${word(2)}.${num(3)}`; }
+        draw();
+      };
       draw();
-      return { el, tick: draw };
+      return { el, tick };
     }
 
     // A field of glyphs drifting sideways (outward), each fading in and out
@@ -364,7 +453,7 @@
     const parts = [];
     const steps = [];
     // One instrument per ~300px of page, so the columns stay as busy all the way down.
-    const line = () => block(1);
+    const line = () => block(1, Math.random() < .5);
     for (const [sel, layout] of [[".side-l", [() => block(4), line, ticks, () => block(3), line]], [".side-r", [() => block(3), line, () => block(5), ticks, line]]]) {
       const side = document.querySelector(sel);
       if (getComputedStyle(side).display === "none" && innerWidth < 600) continue;
@@ -381,7 +470,7 @@
         if (t - last < 33 || document.hidden) return;
         last = t;
         steps.forEach((s) => s(t));
-        if (++n % 45 === 0) parts[Math.floor(Math.random() * parts.length)]?.tick();
+        if (++n % 12 === 0) parts.forEach((p) => p.tick());
       };
       requestAnimationFrame(loop);
     });

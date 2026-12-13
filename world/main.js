@@ -210,11 +210,13 @@ export function mountWorld(root) {
       const aspect = canvas.width / canvas.height;
       const wide = aspect > 1.15;
       // Planet radius in screen units: 0.526 / lens (camera at 3.2, focal 1.6).
-      const lens = 0.526 / ((wide ? 0.62 : Math.min(0.5, 0.72 * aspect)) * zoom);
+      const phone = !wide && innerWidth <= 700; // the planet gets a square of its own
+      const ultra = aspect > 1.6; // widescreen: a bigger planet, nearer the middle
+      const lens = 0.526 / ((wide ? (ultra ? 0.74 : 0.62) : phone ? Math.min(0.8, 0.8 * aspect) : Math.min(0.5, 0.72 * aspect)) * zoom);
       const centre = 1 - Math.min(1, (zoom - 1) / 1.2);
       renderer.draw({
         vox: revealVox(T.vox, (now - revealAt) / 1000), steps: T.steps, time: waveT, zoom: lens, plates, mono,
-        invRot: R.flat(), sun, offset: wide ? [0.34 * centre, 0] : [0, -0.12 * centre],
+        invRot: R.flat(), sun, offset: wide ? (ultra ? [0.17 * centre, -0.05 * centre] : [0.34 * centre, 0]) : [0, (phone ? 0 : -0.12) * centre], // phones: the title has its own row
       });
     }
 
