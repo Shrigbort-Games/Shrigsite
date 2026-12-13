@@ -33,7 +33,9 @@ uniform vec4 uCrC[6];   // scaffold top radius, refill front radius, scaffold al
 uniform float uCrD[6];  // seconds since its last impact (< 0: blast over)
 uniform vec4 uMisA[8];  // missile: position xyz, alpha
 uniform vec4 uMisB[8];  // missile: where it was a moment ago
-uniform vec4 uWk[72];   // workers: xyz, alpha
+uniform vec4 uWk[48];   // workers: xyz, alpha
+uniform vec4 uWkT[48];  // where the strut each worker is laying began, 1 while laying
+uniform vec4 uHole[48]; // each worker's hatch: direction xyz, how open
 uniform float uClock;   // strike clock (stops when paused)
 uniform float uPix;     // NDC units per pixel
 
@@ -89,7 +91,7 @@ float noise(vec3 p) { return texture(uNoise, p).r; }
 // ---- Missile strikes ----------------------------------------------------
 const float CORE_R = 0.34;  // strike.js CORE_R
 const float SCAF = 0.02;    // scaffold lattice spacing
-const int NC = 6, NM = 8, NW = 72; // strike.js NC, NM, NW
+const int NC = 6, NM = 8, NW = 48; // strike.js NC, NM, NW
 
 int gMask = 0; // craters this pixel's ray passes near (bit per crater)
 
@@ -474,6 +476,7 @@ vec3 scaffold(vec3 ro, vec3 rd, float t0, float t1, int k) {
     vec3 x = ro + rd * t;
     float r = length(x);
     if (r > uCrC[k].x || r < CORE_R + 0.01 || biteEdge(x, k) < 0.0) continue;
+    if (r < uCrC[k].y + fillNoise(x, uCrA[k].w) + 0.01) continue; // buried by the refill
     float surf = 1.0 + LAND_BASE + max(simA(atlasUV(x / r)).r, 0.0) * KM * 1.4;
     if (r > surf) continue;
     vec2 pp = ax == 0 ? x.yz : ax == 1 ? x.xz : x.xy;
@@ -522,9 +525,7 @@ vec3 bomb(vec3 n, vec3 rd, float seed, float px) {
   float row = floor(band);
   float mer = lon / 0.5236 + row * 0.5;
   float fwB = max(fwidth(band), 1e-3), fwM = max(fwidth(mer), 1e-3);
-  float seam = max(1.0 - smoothstep(0.3, 1.2, abs(fract(band) - 0.5) * 2.0 * 0.5 / fwB - 0.0 + (0.5 - abs(fract(band) - 0.5)) / fwB * 0.0),
-                   0.0);
-  seam = max(1.0 - smoothstep(0.4, 1.3, (0.5 - abs(fract(band) - 0.5)) / fwB),
+  float seam = max(1.0 - smoothstep(0.4, 1.3, (0.5 - abs(fract(band) - 0.5)) / fwB),
              1.0 - smoothstep(0.4, 1.3, (0.5 - abs(fract(mer) - 0.5)) / fwM));
   col *= 1.0 - 0.6 * seam;
   col += vec3(0.25, 0.85, 1.0) * seam * 0.08;
@@ -592,19 +593,36 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
     c += vec3(1.0, 0.92, 0.8) * exp(-age * 9.0) * 0.4; // the flash
   }
   // Workers: tiny amber wireframe diamonds with a bright centre, always a
-  // few pixels across however close you are; they're very small.
+  // few pixels across however close you are. Each one lays a strut as it
+  // goes: a white-hot line from where it started to where it is now.
   for (int i = 0; i < NW; i++) {
     vec4 w = uWk[i];
     if (w.w <= 0.0) continue;
+    vec4 T = uWkT[i];
+    if (T.w > 0.0) {
+      vec3 a = T.xyz, ab = w.xyz - a, w0 = ro - a;
+      float bb = dot(rd, ab), cc = dot(ab, ab), dd = dot(rd, w0), ee = dot(ab, w0);
+      float den = cc - bb * bb;
+      float s = clamp(den > 1e-9 ? (ee - bb * dd) / den : 1.0, 0.0, 1.0);
+      vec3 q = a + ab * s;
+      float t = dot(q - ro, rd);
+      if (t > 0.0 && t < tStop + 0.03) {
+        float dist = length(ro + rd * t - q), px = t * pxA;
+        float line = 1.0 - smoothstep(0.5 * px, 1.4 * px, dist);
+        c += (vec3(0.75, 1.0, 1.0) * line + vec3(0.3, 0.8, 1.0) * exp(-dist / (px * 2.5)) * 0.3) * (0.4 + 0.6 * s) * w.w;
+      }
+    }
     float tw = dot(w.xyz - ro, rd);
-    if (tw <= 0.0 || tw > tStop + 0.02) continue;
+    if (tw <= 0.0 || tw > tStop + 0.03) continue;
     vec3 v = (ro + rd * tw - w.xyz) * uInvRot;
     float px = tw * pxA;
     float l1 = abs(v.x) + abs(v.y * 0.75);
     float ring = 1.0 - smoothstep(0.5 * px, 1.2 * px, abs(l1 - 3.5 * px));
-    float dotC = 1.0 - smoothstep(0.5 * px, 1.3 * px, length(v.xy));
-    float halo = exp(-length(v.xy) / (px * 4.0)) * 0.25;
-    c += (vec3(1.0, 0.95, 0.45) * (ring + dotC) + vec3(1.0, 0.8, 0.2) * halo) * w.w;
+    float dotC = 1.0 - smoothstep(0.6 * px, 1.5 * px, length(v.xy));
+    float halo = exp(-length(v.xy) / (px * 5.0)) * 0.4;
+    // A welding spark while laying.
+    float spark = T.w * step(0.5, fract(uClock * 9.0 + float(i) * 0.37)) * exp(-length(v.xy) / (px * 2.0));
+    c += (vec3(1.0, 0.95, 0.45) * (ring + dotC) + vec3(1.0, 0.75, 0.2) * halo + vec3(1.0) * spark) * w.w;
   }
   return c;
 }
@@ -926,6 +944,16 @@ void main() {
       col = col * (1.0 - 0.6 * burn) + heatRamp(0.62) * ember * burn * 0.25;
     }
     emis += shock(up);
+    // Workers' hatches: a dark round opening with a glowing amber lip.
+    for (int i = 0; i < NW; i++) {
+      vec4 H = uHole[i];
+      if (H.w <= 0.0 || (gMask & (1 << (i / 8))) == 0) continue;
+      float d = acos(clamp(dot(up, H.xyz), -1.0, 1.0));
+      float rh = 0.006 * H.w;
+      float px = length(fwidth(up));
+      col *= mix(1.0, 0.05, 1.0 - smoothstep(rh - px, rh, d));
+      emis += vec3(1.0, 0.6, 0.15) * exp(-pow((d - rh) / max(px * 1.2, 0.0012), 2.0)) * H.w * 0.9;
+    }
     // Vector style: only a faint cyan rim where the surface turns away.
     float mu = max(dot(up, -rd), 0.0);
     float sunUp = max(dot(up, uSun), 0.0);

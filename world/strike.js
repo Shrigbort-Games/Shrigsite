@@ -13,7 +13,7 @@
 
 export const NC = 6;                   // craters open at once (shaders.js NC)
 export const NM = 8;                   // missiles in the air at once (shaders.js NM)
-const PER = 12;                        // workers per crater
+const PER = 8;                         // workers per crater
 export const NW = NC * PER;            // shaders.js NW
 export const CORE_R = 0.34;            // shaders.js CORE_R
 const DEPTH_PER = 0.15;                // how deep one missile digs (planet radius = 1)
@@ -21,6 +21,8 @@ const MAX_DEPTH = 0.8;                 // past the core's top (1 - 0.34)
 const FLIGHT = 1.1;                    // seconds from launch to impact
 const DIG = 0.45;                      // seconds the blast takes to open the crater
 const AIM = 0.6;                       // radians off the planet's face a missile may land
+const SCAF = 0.02;                     // scaffold lattice spacing (shaders.js SCAF)
+const WALK = 0.07;                     // worker speed, planet radii per second
 
 const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -47,7 +49,7 @@ function capAngle(f, depth) {
 
 // The timeline after each impact, stretched for deeper holes (seconds).
 function timeline(depth) {
-  const scaf = 3.5 + 10 * depth, fill = 3 + 9 * depth;
+  const scaf = 7 + 16 * depth, fill = 4 + 10 * depth;
   const OUT = 1.4, SCAF_A = 2.0, SCAF_B = SCAF_A + scaf, FILL_A = SCAF_B + 0.6, FILL_B = FILL_A + fill;
   return { OUT, SCAF_A, SCAF_B, FILL_A, FILL_B, HOME: FILL_B + 0.3, END: FILL_B + 2.1 };
 }
@@ -57,7 +59,8 @@ export function createStrike() {
   const missiles = [];
   const out = {
     crA: new Float32Array(NC * 4), crB: new Float32Array(NC * 4), crC: new Float32Array(NC * 4), crD: new Float32Array(NC),
-    misA: new Float32Array(NM * 4), misB: new Float32Array(NM * 4), wk: new Float32Array(NW * 4),
+    misA: new Float32Array(NM * 4), misB: new Float32Array(NM * 4),
+    wk: new Float32Array(NW * 4), wkT: new Float32Array(NW * 4), hole: new Float32Array(NW * 4),
     shake: [0, 0], clock: 0,
   };
 
@@ -101,19 +104,34 @@ export function createStrike() {
     c.tl = timeline(c.depth);
     const [T1, T2] = frame3(c.P);
     c.T1 = T1; c.T2 = T2;
-    const rimA = Math.asin(craterW(c.depth));
-    c.workers.forEach((w, i) => {
-      w.home = sc(dirAt(c.P, T1, T2, rimA * 1.15 + Math.random() * 0.05, (i / PER) * Math.PI * 2 + Math.random() * 0.3), 1.012);
-      if (!w.pos) w.pos = sc(w.home, 0.985);
-      w.tgt = w.home; w.next = 0;
+    // Each worker has its own hatch at a random spot round the crater.
+    const W = craterW(c.depth);
+    c.workers.forEach((w) => {
+      if (!w.home) w.home = dirAt(c.P, T1, T2, W * (1.4 + Math.random() * 1.2), Math.random() * Math.PI * 2);
+      if (!w.pos) w.pos = sc(w.home, 0.99);
+      w.tgt = null; w.seg = null; w.next = 0; w.homing = false; w.sink = 0;
     });
   }
 
-  // A random spot inside crater c on the shell of radius f.
+  // A random lattice node inside crater c on the shell of radius f.
   function spotIn(c, f) {
     const amax = capAngle(f, c.depth) * 0.6;
     const ang = Math.acos(lerp(1, Math.cos(amax), Math.random()));
-    return sc(dirAt(c.P, c.T1, c.T2, ang, Math.random() * Math.PI * 2), f);
+    return sc(dirAt(c.P, c.T1, c.T2, ang, Math.random() * Math.PI * 2), f).map((v) => Math.round(v / SCAF) * SCAF);
+  }
+  // Walk toward w.tgt along the lattice, one axis at a time, laying a strut
+  // as it goes; w.seg.from is where the strut being laid began.
+  function walk(w, dt) {
+    if (!w.seg) {
+      const d = sub(w.tgt, w.pos).map(Math.abs);
+      const ax = d.indexOf(Math.max(...d));
+      if (d[ax] < 1e-4) return true; // there
+      w.seg = { ax, from: w.pos.slice() };
+    }
+    const ax = w.seg.ax, left = w.tgt[ax] - w.pos[ax], stepL = WALK * dt;
+    if (Math.abs(left) <= stepL) { w.pos[ax] = w.tgt[ax]; w.seg = null; }
+    else w.pos[ax] += Math.sign(left) * stepL;
+    return false;
   }
 
   // Advance by dt seconds (0 while paused) and return the shader uniforms.
@@ -141,7 +159,11 @@ export function createStrike() {
     let shake = 0;
     for (let i = 0; i < NC; i++) {
       const c = craters[i];
-      if (!c) { out.crA.fill(0, i * 4, i * 4 + 4); out.crD[i] = -1; out.wk.fill(0, i * PER * 4, (i + 1) * PER * 4); continue; }
+      if (!c) {
+        out.crA.fill(0, i * 4, i * 4 + 4); out.crD[i] = -1;
+        for (const arr of [out.wk, out.wkT, out.hole]) arr.fill(0, i * PER * 4, (i + 1) * PER * 4);
+        continue;
+      }
       c.a += dt;
       const { a, P, tl, depth } = c;
       shake += Math.exp(-a * 6);
@@ -159,27 +181,38 @@ export function createStrike() {
       out.crC.set([scafF, c.fillF, scafAlpha, rim], i * 4);
       out.crD[i] = a < 3 ? a : -1;
 
-      // Workers.
+      // Workers: out of their hatches, along the lattice laying struts at
+      // the work front, then back down their hatches.
       c.workers.forEach((w, j) => {
-        let alpha = 0;
-        if (a > tl.OUT + w.delay && a < tl.END) {
-          alpha = smooth((a - tl.OUT - w.delay) / 0.5) * (1 - smooth((a - tl.END + 0.8) / 0.8));
-          let tgt = w.home;
-          const going = a > tl.HOME + w.delay * 0.5;
-          if (!going && a > tl.SCAF_A + w.delay) {
-            // Hop from strut to strut along the work front.
-            const f = Math.min(Math.max(a < tl.FILL_A ? scafF : c.fillF, bottom + 0.02) + 0.006, 1.01);
-            if (a > w.next || Math.abs(Math.hypot(...w.tgt) - f) > 0.03) {
-              w.tgt = spotIn(c, f);
-              w.next = a + 0.4 + Math.random() * 0.9;
-            }
-            tgt = w.tgt;
-          } else if (going && a > tl.END - 0.9) {
-            tgt = sc(w.home, 0.985); // back into the ground
+        let alpha = 0, open = 0;
+        const t0 = tl.OUT + w.delay, back = tl.HOME + w.delay * 0.6;
+        const surf = sc(w.home, 1.012), under = sc(w.home, 0.99);
+        if (a > t0 - 0.5 && a < t0) open = smooth((a - t0 + 0.5) / 0.3); // hatch opens
+        if (a >= t0 && a < tl.END) {
+          alpha = smooth((a - t0) / 0.3);
+          if (a < t0 + 0.6) { // climbing out
+            w.pos = add(under, sc(sub(surf, under), smooth((a - t0) / 0.6)));
+            open = 1 - smooth((a - t0 - 0.3) / 0.3);
+            w.seg = null;
+          } else if (a < back) { // working
+            const f = Math.min(Math.max(a < tl.FILL_A ? scafF : c.fillF, bottom + 0.02), 1.0);
+            if (!w.tgt || Math.abs(Math.hypot(...w.tgt) - f) > 0.04) { w.tgt = spotIn(c, f); w.seg = null; }
+            if (walk(w, dt * w.speed / 4.5) && a > w.next) { w.tgt = spotIn(c, f); w.next = a + 0.2 + Math.random() * 0.6; }
+          } else { // heading home, then down the hatch
+            if (w.tgt !== surf && !w.homing) { w.tgt = surf; w.seg = null; w.homing = true; }
+            if (walk(w, dt * 1.6)) {
+              w.sink = (w.sink || 0) + dt / 0.6;
+              w.pos = add(surf, sc(sub(under, surf), smooth(w.sink)));
+              open = w.sink < 1 ? smooth(w.sink * 3) : 1 - smooth((w.sink - 1) * 3);
+              alpha = 1 - smooth(w.sink);
+            } else if (Math.hypot(...sub(w.pos, surf)) < 0.08) open = 1 - Math.hypot(...sub(w.pos, surf)) / 0.08;
           }
-          w.pos = add(w.pos, sc(sub(tgt, w.pos), 1 - Math.exp(-dt * w.speed)));
         }
-        out.wk.set([...w.pos, alpha], (i * PER + j) * 4);
+        if (a >= tl.END) { w.homing = false; w.sink = 0; }
+        const k4 = (i * PER + j) * 4;
+        out.wk.set([...w.pos, alpha], k4);
+        out.wkT.set([...(w.seg && alpha > 0 ? w.seg.from : w.pos), w.seg ? 1 : 0], k4);
+        out.hole.set([...w.home, open], k4);
       });
 
       if (a >= tl.END) craters[i] = null;

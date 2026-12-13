@@ -102,8 +102,8 @@ export function mountWorld(root) {
     worker.postMessage({ type: "view", plates });
   });
 
-  // Missile strike: launches from the middle of the screen; the crater
-  // heals itself (strike.js). One at a time.
+  // Missile strikes: launched from the middle of the screen, no cooldown;
+  // the craters heal themselves (strike.js).
   const strike = createStrike();
   const strikeBtn = root.querySelector("[data-world-strike]");
   const strikeCap = strikeBtn?.querySelector(".cap");
@@ -228,15 +228,13 @@ export function mountWorld(root) {
 
     const R = qmat(rot);
     const k = strike.frame(speedKey === "pause" ? 0 : dt, R);
-    const ph = strike.phase();
-    // Another missile can follow into the same hole once this one lands.
-    const can = strike.canLaunch(R);
-    const label = can ? (ph && ph !== "INBOUND" ? "FIRE AGAIN" : "LAUNCH") : (ph ?? "LAUNCH");
-    if (strikeBtn && label + can !== strikePhase) {
-      strikePhase = label + can;
-      strikeBtn.disabled = !can;
-      strikeBtn.setAttribute("aria-busy", String(!!ph));
-      if (strikeCap) strikeCap.textContent = label;
+    if (strikeBtn) {
+      const n = strike.inFlight();
+      if (n !== strikePhase) {
+        strikePhase = n;
+        strikeBtn.setAttribute("aria-busy", String(n > 0));
+        if (strikeCap) strikeCap.textContent = n ? `LAUNCH · ${n} INBOUND` : "LAUNCH";
+      }
     }
 
     if (renderer.ready()) {
