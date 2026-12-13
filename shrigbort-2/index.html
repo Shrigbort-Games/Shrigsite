@@ -102,7 +102,10 @@
     .lede em { color: var(--warn); font-style: normal; }
 
     /* the fight log: the game's own story pane, scrolled inside its frame */
-    .log-view { margin-top: 32px; border: 0; background: none; }
+    .log-view { margin-top: 32px; border: 0; background: none; } /* full width, like the world map */
+    /* A screenshot of the full game screen. */
+    .shot { margin-top: 32px; }
+    .shot img { width: 100%; height: auto; }
     .log-frame { display: block; width: 100%; height: min(600px, 75vh); border: 0; background: #000; }
 
     figure { margin: 0; border: 2px solid var(--line); background: var(--panel); }
@@ -187,10 +190,15 @@
           <p class="lede">Talk a ghoul out of a fight. Carve a word into a door. Tie a hair around a rag doll and stab it from far away. If you can say it, the game will rule on it.</p>
         </div>
       </div>
-      <figure class="wrap log-view">
+      <figure class="log-view">
         <!-- The game's story pane (game/log.html): one real fight, as the log shows it. -->
         <iframe class="log-frame" src="/game/log.html" loading="lazy"
                 title="A fight from a real playthrough, as the game's log shows it: the Clockwork Chamber, Penddu Keep."></iframe>
+      </figure>
+      <figure class="wrap shot">
+        <img src="/assets/gameplay.jpg" width="2400" height="1551" loading="lazy" decoding="async"
+             alt="The full game screen: character sheet and abilities on the left, the story log in the middle, equipment and a 3D map of the hamlet of Skosbise on the right.">
+        <figcaption>The whole screen mid-playthrough: a night's rest in the Central Mystwood, then on into Skosbise.</figcaption>
       </figure>
     </section>
 
