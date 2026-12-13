@@ -82,15 +82,19 @@
       .world-bar { position: static; grid-row: 3; padding: 0 0 28px; }
       .key, .speeds button { height: 36px; }
     }
-    .mark { margin: 0; font-family: var(--pixel); font-weight: 400; font-size: clamp(22px, 3.4vw, 52px); letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15; color: #5fe3a6; text-shadow: 0 0 18px rgba(95, 227, 166, .22); position: relative; isolation: isolate; }
-    /* The title's depth: a solid deep-teal extrusion, and over it the same
+    .mark { margin: 0; font-family: var(--pixel); font-weight: 400; font-size: clamp(22px, 3.4vw, 52px); letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.15; color: var(--amber, #ff8a1f); position: relative; isolation: isolate; }
+    /* The title's depth: a solid deep-ember extrusion, and over it the same
        extrusion cut through a tiled pixel-asterisk mask, so its sides are
        shaded in like old ASCII art. The front face stays clean. */
-    .mark::before, .mark::after { content: attr(data-text); position: absolute; inset: 0; color: transparent; pointer-events: none; }
-    .mark::after { z-index: -2; text-shadow: 0.022em 0.022em 0 #0b2420, 0.044em 0.044em 0 #0b2420, 0.066em 0.066em 0 #0b2420, 0.088em 0.088em 0 #0b2420, 0.110em 0.110em 0 #0b2420, 0.132em 0.132em 0 #0b2420, 0.154em 0.154em 0 #0b2420, 0.176em 0.176em 0 #0b2420, 0.198em 0.198em 0 #0b2420, 0.220em 0.220em 0 #0b2420, 0.242em 0.242em 0 #0b2420, 0.264em 0.264em 0 #0b2420; }
-    .mark::before { z-index: -1; text-shadow: 0.022em 0.022em 0 #1d7058, 0.044em 0.044em 0 #1d7058, 0.066em 0.066em 0 #1d7058, 0.088em 0.088em 0 #1d7058, 0.110em 0.110em 0 #1d7058, 0.132em 0.132em 0 #1d7058, 0.154em 0.154em 0 #1d7058, 0.176em 0.176em 0 #1d7058, 0.198em 0.198em 0 #1d7058, 0.220em 0.220em 0 #1d7058, 0.242em 0.242em 0 #1d7058, 0.264em 0.264em 0 #1d7058;
+    /* Front face: phosphor orange, lighter at the top of each line and
+       burning down to deep ember, with faint scanlines through it, like a
+       vector-display beam. */
+    .mark .face { position: relative; background: repeating-linear-gradient(0deg, rgba(20, 4, 0, .3) 0 1px, transparent 1px 3px), linear-gradient(180deg, #f2a458 0%, #e8822a 30%, #d4661a 65%, #b04a10 100%); -webkit-background-clip: text; background-clip: text; color: transparent; background-size: 100% 1.15em; }
+    .mark::before, .mark::after { content: attr(data-text); position: absolute; inset: 0; color: transparent; pointer-events: none; -webkit-text-stroke: 0; }
+    .mark::after { z-index: -2; text-shadow: 0.022em 0.022em 0 #1a0700, 0.044em 0.044em 0 #1a0700, 0.066em 0.066em 0 #1a0700, 0.088em 0.088em 0 #1a0700, 0.110em 0.110em 0 #1a0700, 0.132em 0.132em 0 #1a0700, 0.154em 0.154em 0 #1a0700, 0.176em 0.176em 0 #1a0700, 0.198em 0.198em 0 #1a0700, 0.220em 0.220em 0 #1a0700, 0.242em 0.242em 0 #1a0700, 0.264em 0.264em 0 #1a0700; }
+    .mark::before { z-index: -1; text-shadow: 0.022em 0.022em 0 #9a3a06, 0.044em 0.044em 0 #9a3a06, 0.066em 0.066em 0 #9a3a06, 0.088em 0.088em 0 #9a3a06, 0.110em 0.110em 0 #9a3a06, 0.132em 0.132em 0 #9a3a06, 0.154em 0.154em 0 #9a3a06, 0.176em 0.176em 0 #9a3a06, 0.198em 0.198em 0 #9a3a06, 0.220em 0.220em 0 #9a3a06, 0.242em 0.242em 0 #9a3a06, 0.264em 0.264em 0 #9a3a06;
       -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1'/%3E%3Crect x='2' y='0' width='1' height='1'/%3E%3Crect x='4' y='0' width='1' height='1'/%3E%3Crect x='1' y='1' width='1' height='1'/%3E%3Crect x='2' y='1' width='1' height='1'/%3E%3Crect x='3' y='1' width='1' height='1'/%3E%3Crect x='0' y='2' width='1' height='1'/%3E%3Crect x='1' y='2' width='1' height='1'/%3E%3Crect x='2' y='2' width='1' height='1'/%3E%3Crect x='3' y='2' width='1' height='1'/%3E%3Crect x='4' y='2' width='1' height='1'/%3E%3Crect x='1' y='3' width='1' height='1'/%3E%3Crect x='2' y='3' width='1' height='1'/%3E%3Crect x='3' y='3' width='1' height='1'/%3E%3Crect x='0' y='4' width='1' height='1'/%3E%3Crect x='2' y='4' width='1' height='1'/%3E%3Crect x='4' y='4' width='1' height='1'/%3E%3C/svg%3E") 0 0 / 6px 6px; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1'/%3E%3Crect x='2' y='0' width='1' height='1'/%3E%3Crect x='4' y='0' width='1' height='1'/%3E%3Crect x='1' y='1' width='1' height='1'/%3E%3Crect x='2' y='1' width='1' height='1'/%3E%3Crect x='3' y='1' width='1' height='1'/%3E%3Crect x='0' y='2' width='1' height='1'/%3E%3Crect x='1' y='2' width='1' height='1'/%3E%3Crect x='2' y='2' width='1' height='1'/%3E%3Crect x='3' y='2' width='1' height='1'/%3E%3Crect x='4' y='2' width='1' height='1'/%3E%3Crect x='1' y='3' width='1' height='1'/%3E%3Crect x='2' y='3' width='1' height='1'/%3E%3Crect x='3' y='3' width='1' height='1'/%3E%3Crect x='0' y='4' width='1' height='1'/%3E%3Crect x='2' y='4' width='1' height='1'/%3E%3Crect x='4' y='4' width='1' height='1'/%3E%3C/svg%3E") 0 0 / 6px 6px; }
-    .about { margin: 22px 0 0; max-width: 520px; color: #5fe3a6; font-weight: 700; font-size: 22px; text-shadow: 2px 2px 0 #000, 0 0 10px #000, 0 0 18px rgba(0, 0, 0, .8); }
+    .about { margin: 22px 0 0; max-width: max-content; text-transform: uppercase; background: repeating-linear-gradient(0deg, rgba(40, 8, 0, .3) 0 1px, transparent 1px 2px), linear-gradient(180deg, #ffe0b8 0%, #ffc48a 35%, #f5a05a 70%, #e0823a 100%); -webkit-background-clip: text; background-clip: text; color: transparent; background-size: 100% 1.2em; font-weight: 700; font-size: 22px; }
 
     .feed { padding: 64px 0 96px; }
     .label { margin: 0 0 24px; color: var(--muted); font-family: var(--pixel); font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; }
@@ -159,12 +163,14 @@
     .side { position: absolute; top: 0; bottom: 0; width: clamp(120px, 12vw, 200px); pointer-events: none;
       display: flex; flex-direction: column; justify-content: space-between; gap: 18px; padding: 14px 0 24px; }
     body { position: relative; }
-    .side-l { left: 0; align-items: stretch; }
-    .side-r { right: 0; align-items: stretch; }
+    .side-l { left: 0; align-items: stretch; border-right: 3px solid var(--vline); border-left: 3px solid var(--vline); }
+    .side-r { right: 0; align-items: stretch; border-left: 3px solid var(--vline); border-right: 3px solid var(--vline); }
+    .side { box-sizing: border-box; }
     .side canvas.rain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .8 !important; cursor: default; touch-action: auto; transition: none;
-      -webkit-mask: linear-gradient(transparent, #000 90px); mask: linear-gradient(transparent, #000 90px); }
+      -webkit-mask: linear-gradient(transparent, #000 24px, #000 calc(100% - 16px), transparent); mask: linear-gradient(transparent, #000 24px, #000 calc(100% - 16px), transparent); }
     .side .readout { position: relative; font-size: 7px; padding: 8px 9px; gap: 4px; }
     .side .readout b { min-width: 5ch; }
+    .side u.jp { text-decoration: none; font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif; font-weight: 700; font-size: 1.45em; line-height: 1; vertical-align: -0.1em; }
     .side .readout { width: 100%; overflow: hidden; background: #000; }
     .side-l .readout { border-left: 0; }
     .side-r .readout { border-right: 0; }
@@ -172,25 +178,41 @@
     .side-r .tick { text-align: right; }
     .side .readout .r { gap: 6px; }
     .side .readout .rows { display: grid; gap: 4px; }
-    .dd { position: relative; margin-top: 3px; }
+    .side-l > * { align-self: flex-start; }
+    .side-r > * { align-self: flex-end; }
+    .dd { position: relative; margin-top: 3px; --dd: var(--amber); }
     .dd-scan { height: 6px; overflow: hidden; border-block: 1px solid var(--vline); }
-    .dd-scan span { position: absolute; top: 0; bottom: 0; width: 24%; background: linear-gradient(90deg, transparent, var(--amber), #fff3c4, var(--amber), transparent); animation: dd-scan 3s ease-in-out infinite alternate; }
-    @keyframes dd-scan { from { left: -24%; } to { left: 100%; } }
-    .dd-load { height: 6px; border: 1px solid var(--vline); }
-    .dd-load span { display: block; height: 100%; background: repeating-linear-gradient(90deg, var(--cyan) 0 3px, transparent 3px 5px); transition: width .4s steps(3); }
+    .dd-scan span { position: absolute; top: 0; bottom: 0; width: 24%; background: linear-gradient(90deg, transparent, var(--dd), #fff3c4, var(--dd), transparent); animation: dd-scan 3s ease-in-out infinite alternate; }
+    @keyframes dd-scan { from { left: -30%; } to { left: 100%; } }
+    .dd-load { display: flex; height: 6px; border: 1px solid var(--vline); }
+    .dd-load span { display: block; height: 100%; transition: width .4s steps(3); }
     .dd-meter { display: flex; align-items: flex-end; gap: 2px; height: 14px; }
-    .dd-meter i { flex: 1; background: var(--amber); transition: height .35s ease-out; }
+    .dd-meter i { flex: 1; background: var(--dd); transition: height .35s ease-out; }
     .dd-meter i:nth-child(5n) { background: var(--cyan); }
+    .dd-wave { display: flex; gap: 1px; border-bottom: 1px solid var(--vline); }
+    .dd-wave i { flex: 1; position: relative; }
+    .dd-wave i::after { content: ""; position: absolute; left: 0; right: 0; bottom: var(--y, 50%); height: 2px; background: var(--dd); }
+    .dd-dual { display: grid; gap: 2px; }
+    .dd-dual div { position: relative; height: 3px; background: rgba(255, 138, 31, .12); }
+    .dd-dual span { display: block; height: 100%; background: var(--dd); transition: width .3s steps(4); }
+    .dd-dual b { position: absolute; top: -1px; bottom: -1px; width: 2px; background: #fff3c4; }
+    .dd-seg { display: flex; gap: 2px; height: 5px; }
+    .dd-seg i { flex: 1; background: var(--dd); opacity: .12; }
+    .dd-bits { font-family: var(--pixel); font-size: 6px; letter-spacing: .15em; color: var(--dd); line-height: 1; white-space: nowrap; overflow: hidden; }
+    .dd-ruler { height: 8px; background: repeating-linear-gradient(90deg, var(--vline) 0 1px, transparent 1px 6px) bottom / 100% 4px no-repeat, repeating-linear-gradient(90deg, var(--vline) 0 1px, transparent 1px 30px) bottom / 100% 8px no-repeat; }
+    .dd-ruler span { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--dd); transition: left .35s ease-out; }
     .dd-lamps { display: flex; gap: 5px; height: 6px; }
-    .dd-lamps i { width: 6px; height: 6px; background: var(--amber); opacity: .2; animation: dd-blink 1.6s steps(1) infinite; }
+    .dd-lamps i { width: 6px; height: 6px; background: var(--dd); opacity: .2; animation: dd-blink 1.6s steps(1) infinite; }
     .dd-lamps i:nth-child(3n) { background: var(--cyan); } .dd-lamps i:nth-child(7) { background: #ff4f3a; }
     @keyframes dd-blink { 0% { opacity: .2; } 50% { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .dd-scan span, .dd-lamps i { animation: none; } }
-    .side .tick { position: relative; font-family: var(--pixel); font-size: 7px; letter-spacing: .1em; color: var(--vline); white-space: pre; line-height: 1.6; }
+    .side .tick { position: relative; display: grid; font-family: var(--pixel); font-size: 7px; letter-spacing: .1em; color: var(--vline); white-space: pre; line-height: 1.6; box-sizing: border-box; }
+    .tick .tl { display: flex; align-items: baseline; }
+    .tick .tl s { flex: 1; min-width: 6px; margin: 0 4px; border-bottom: 1px dotted var(--vline); text-decoration: none; }
     @media (max-width: 1240px) { .side { display: none; } }
 
     /* The keys: one orange-outlined rectangle split into cells, not separate
-       buttons. On phones it hangs flush under the readout, the same width. */
+       buttons, hung flush under the readout. */
     .bar-right { display: flex; flex-wrap: nowrap; gap: 0; border: 1px solid var(--vline); background: #000; }
     .bar-right .speeds { display: flex; gap: 0; }
     .bar-right .key, .bar-right .speeds button { border: 0; border-left: 1px solid var(--vline); box-shadow: none; background: #000; height: 36px; }
@@ -199,36 +221,57 @@
     .bar-right .key:hover, .bar-right .speeds button:hover { background: rgba(255, 138, 31, .14); color: #ffd2a6; border-color: var(--vline); }
     .bar-right .key[aria-pressed="true"], .bar-right .speeds button[aria-pressed="true"] { transform: none; box-shadow: none; background: var(--amber); color: #000; }
     .bar-right .key:focus-visible, .bar-right .speeds button:focus-visible { outline-offset: -4px; }
+    /* Old-school digital keys: the readout's dot-matrix screen over the whole
+       strip, pixel-grid icons, and a tiny pixel caption under each. */
+    .bar-right { background: rgba(0, 0, 0, .55);
+      -webkit-mask: radial-gradient(circle, #000 62%, transparent 66%) 0 0 / 2px 2px; mask: radial-gradient(circle, #000 62%, transparent 66%) 0 0 / 2px 2px; }
+    .bar-right .key, .bar-right .speeds button { height: 44px; flex-direction: column; gap: 5px; background: transparent; text-shadow: 0 0 6px rgba(255, 138, 31, .5); }
+    .bar-right .icon svg { width: auto; height: 14px; shape-rendering: crispEdges; filter: drop-shadow(0 0 4px rgba(255, 138, 31, .55)); }
+    .bar-right .cap { font-family: var(--pixel); font-size: 7px; letter-spacing: 0.12em; line-height: 1; }
+    .bar-right [aria-pressed="true"] .cap, .bar-right [aria-pressed="true"] svg { filter: none; text-shadow: none; }
+    /* Until the sim sends a frame, the readout shows its rows with the values unlit. */
+    .readout em.nil { font-style: normal; opacity: .14; }
     @media (max-width: 700px) {
       .mark { margin-top: 0; }
       .about { margin-top: 10px; font-size: 18px; }
-      .world-bar { display: grid; grid-template-columns: minmax(0, max-content); gap: 0; justify-content: start; }
-      .world-bar .readout { margin: 0; }
-      .bar-right { border-top: 0; }
-      .bar-right > *, .bar-right .speeds > * { flex: 1 1 0; width: auto; min-width: 0; }
-      .bar-right .speeds { flex: 2 1 0; }
     }
+    /* The readout and the keys are one instrument: the keys hang flush
+       under the readout, the same width, at every screen size. */
+    .world-bar { display: grid; grid-template-columns: minmax(0, max-content); gap: 0; justify-content: start; }
+    .world-bar .readout { margin: 0; }
+    .bar-right { border-top: 0; }
+    .bar-right > *, .bar-right .speeds > * { flex: 1 1 0; width: auto; min-width: 0; }
+    .bar-right .speeds { flex: 2 1 0; }
 
     /* Wide screens: the title and readout anchor at the left, just inside
        the side instruments, instead of floating in a narrow centred column. */
     @media (min-width: 701px) { .hero .wrap { width: auto; margin-inline: 48px; } }
     @media (min-width: 1241px) { .hero .wrap { margin-inline: calc(clamp(120px, 12vw, 200px) + 56px); } }
+    /* CRT: an RGB aperture grille and scanlines laid over the whole page.
+       Multiplied, so black stays black and only lit pixels pick up the
+       triads. Never takes clicks. */
+    .crt { position: fixed; inset: 0; z-index: 9999; pointer-events: none; mix-blend-mode: multiply;
+      background:
+        repeating-linear-gradient(0deg, rgba(0, 0, 0, .18) 0 1px, transparent 1px 3px),
+        repeating-linear-gradient(90deg, rgb(255, 205, 205) 0 1px, rgb(205, 255, 205) 1px 2px, rgb(205, 205, 255) 2px 3px); }
+    .crt::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 62%, rgba(0, 0, 0, .35) 100%); }
   </style>
 </head>
 <body>
+  <div class="crt" aria-hidden="true"></div>
   <header class="hero" data-world>
     <canvas aria-label="A voxel planet whose continents drift, ice comes and goes, and life spreads as time passes. Drag to turn it."></canvas>
     <img class="world-poster" data-src="/assets/world-poster.jpg" alt="">
     <div class="wrap hero-text">
-      <h1 class="mark" data-text="Shrigbort Studios">Shrigbort Studios</h1>
+      <h1 class="mark" data-text="Shrigbort Studios"><span class="face">Shrigbort Studios</span></h1>
       <p class="about">We make games</p>
     </div>
     <div class="wrap world-bar">
-      <div class="readout" data-world-readout aria-hidden="true"></div>
+      <div class="readout" data-world-readout aria-hidden="true"><span class="r c1"><b>AGE</b><span><em class="nil">88888</em> MYR</span></span><span class="r c2"><b>SEA</b><span><em class="nil">+8888</em> M </span><i class="on"></i><i class="off">▮▮▮▮▮▮▮▮▮▮</i></span><span class="r c3"><b>LAND</b><span><em class="nil">88.8</em> % </span><i class="on"></i><i class="off">▮▮▮▮▮▮▮▮▮▮</i></span><span class="r c4"><b>ICE</b><span><em class="nil">88.8</em> % </span><i class="on"></i><i class="off">▮▮▮▮▮▮▮▮▮▮</i></span><span class="r c5"><b>PLATES</b><span><em class="nil">88</em></span></span><span class="r c6"><b>RIFT</b><span>T-<em class="nil">8888</em> MYR</span></span></div>
       <span class="clock" data-world-clock aria-live="off">—</span>
       <span class="bar-right">
-      <button type="button" class="key icon" data-world-plates aria-pressed="false" aria-label="Plates" title="Plate tectonics heat map"><svg viewBox="0 0 16 16" aria-hidden="true"><defs><mask id="plate-cut"><rect width="16" height="16" fill="#fff"/><path d="M0 10.5 C5 7 10 11.5 16 6" stroke="#000" stroke-width="2.6" fill="none"/></mask></defs><circle cx="8" cy="8" r="7" mask="url(#plate-cut)"/></svg></button>
-      <button type="button" class="key icon recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5 3h6v2h3v8H2V5h3zM8 6.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z"/></svg></button>
+      <button type="button" class="key icon" data-world-plates aria-pressed="false" aria-label="Plates" title="Plate tectonics heat map"><svg viewBox="0 0 8 8" style="width:16px" aria-hidden="true"><path d="M2 0h4v1h-4zM1 1h6v1h-6zM0 2h8v1h-8zM0 3h2v1h-2zM4 3h4v1h-4zM2 4h2v1h-2zM6 4h2v1h-2zM0 5h6v1h-6zM1 6h6v1h-6zM2 7h4v1h-4z"/></svg><span class="cap">PLATES</span></button>
+      <button type="button" class="key icon recenter" data-world-recenter aria-label="Re-centre the planet and resume its slow turn" title="Re-centre"><svg viewBox="0 0 9 6" style="width:18px" aria-hidden="true"><path d="M2 0h3v1h-3zM0 1h9v1h-9zM0 2h3v1h-3zM6 2h3v1h-3zM0 3h2v1h-2zM4 3h1v1h-1zM7 3h2v1h-2zM0 4h3v1h-3zM6 4h3v1h-3zM0 5h9v1h-9z"/></svg><span class="cap">CENTRE</span></button>
       <span class="speeds" role="group" aria-label="Timescale">
         <button type="button" class="icon" data-world-speed="pause" aria-label="Pause"></button>
         <button type="button" class="icon fast" data-world-speed="cycle" aria-label="Speed" title="Speed: click to go faster, loops back to 1x"></button>
@@ -268,42 +311,94 @@
   <script>document.getElementById("year").textContent = new Date().getFullYear();</script>
   <script type="module">
     // Side instruments: glyph rain and readouts that mean nothing, for looks.
-    const G = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*+=<>/:;";
+    const LATIN = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*+=<>/:;";
+    const EXTRA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワンヲ"   // katakana
+      + "日月火水木金土山川田中大小上下左右天気電光数式"                                        // a few kanji
+      + "ΞΔΣΦΨΩλµπ§±×÷¤◊◇○●□■△▽◁▷";
     const pick = (str) => str[Math.floor(Math.random() * str.length)];
-    const word = (n) => Array.from({ length: n }, () => pick(G)).join("");
+    const jp = (t) => t.replace(/[^\u0000-\u007f]+/g, (m) => `<u class="jp">${m}</u>`);
+    const glyph = () => pick(Math.random() < .25 ? EXTRA : LATIN);   // mostly Latin, about a quarter kana, kanji and symbols
+    const word = (n) => Array.from({ length: n }, () => glyph()).join("");
     const num = (n) => Array.from({ length: n }, () => pick("0123456789ABCDEF")).join("");
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const cells = (k, n) => `<i class="on">${"▮".repeat(k)}</i><i class="off">${"▮".repeat(n - k)}</i>`;
 
     // Moving doodads for the readouts, after 70s film computer panels:
     // a sweeping scanner, a loading bar, a level meter, blinking lamps.
+    const HUE = ["var(--amber)", "var(--cyan)", "#6dff7a", "#ffd23f", "#e8f6ff"];
+    const hue = () => Math.random() < .55 ? HUE[0] : pick(HUE);
     function doodad() {
-      const kind = pick("SLMB");
+      const kind = pick("SSLLLMBWDPXK");
       const d = document.createElement("div");
+      const c = hue();
+      d.style.setProperty("--dd", c);
       let tick = () => {};
-      if (kind === "S") {
+      if (kind === "S") {                               // sweeping scanner
         d.className = "dd dd-scan";
         d.innerHTML = "<span></span>";
-        d.firstChild.style.animationDuration = (2.5 + Math.random() * 3).toFixed(1) + "s";
-      } else if (kind === "L") {
+        d.style.height = pick([4, 6, 8]) + "px";
+        d.firstChild.style.width = (10 + Math.random() * 22).toFixed(0) + "%";
+        d.firstChild.style.animationDuration = (1.6 + Math.random() * 4).toFixed(1) + "s";
+      } else if (kind === "L") {                        // loading bar, several fills and paces
         d.className = "dd dd-load";
         d.innerHTML = "<span></span>";
+        d.style.height = pick([4, 6, 8, 10]) + "px";
+        const [on, gap] = pick([[3, 2], [1, 1], [2, 2], [5, 1], [8, 3], [100, 0]]);
+        d.firstChild.style.background = `repeating-linear-gradient(90deg, ${c} 0 ${on}px, transparent ${on}px ${on + gap}px)`;
+        if (Math.random() < .3) d.firstChild.style.marginLeft = "auto";   // fills from the far end
+        const pace = .03 + Math.random() * .12;
         let p = Math.random(), hold = 0;
         tick = () => {
           if (hold > 0) { hold--; return; }
-          p += Math.random() * .07;
-          if (p >= 1) { p = 0; hold = 4; d.firstChild.style.transition = "none"; d.firstChild.style.width = "100%"; return; }
+          p += Math.random() * pace;
+          if (p >= 1) { p = 0; hold = 2 + Math.floor(Math.random() * 5); d.firstChild.style.transition = "none"; d.firstChild.style.width = "100%"; return; }
           d.firstChild.style.transition = "";
           d.firstChild.style.width = (p * 100).toFixed(0) + "%";
         };
-      } else if (kind === "M") {
+      } else if (kind === "M") {                        // bar meter
+        const n = 8 + Math.floor(Math.random() * 14);
         d.className = "dd dd-meter";
-        d.innerHTML = "<i></i>".repeat(14);
-        const hs = Array.from({ length: 14 }, () => Math.random());
+        d.style.height = (10 + Math.random() * 12).toFixed(0) + "px";
+        d.innerHTML = "<i></i>".repeat(n);
+        const hs = Array.from({ length: n }, () => Math.random());
         tick = () => hs.forEach((h, i) => { hs[i] = h * .55 + Math.random() * .45; d.children[i].style.height = (15 + hs[i] * 85).toFixed(0) + "%"; });
-      } else {
+      } else if (kind === "W") {                        // scope trace: a rolling wave of thin bars
+        const n = 18 + Math.floor(Math.random() * 14);
+        d.className = "dd dd-wave";
+        d.style.height = (10 + Math.random() * 10).toFixed(0) + "px";
+        d.innerHTML = "<i></i>".repeat(n);
+        const f = .3 + Math.random() * .6, f2 = 1.3 + Math.random() * 1.5;
+        let ph = Math.random() * 9;
+        tick = () => { ph += .5; for (let i = 0; i < n; i++) { const v = .5 + .35 * Math.sin(i * f + ph) + .15 * Math.sin(i * f2 - ph * 1.7); d.children[i].style.setProperty("--y", (v * 80).toFixed(0) + "%"); } };
+      } else if (kind === "D") {                        // stereo level pair with peak hold
+        d.className = "dd dd-dual";
+        d.innerHTML = "<div><span></span><b></b></div><div><span></span><b></b></div>";
+        const lv = [Math.random(), Math.random()], pk = [0, 0];
+        tick = () => [...d.children].forEach((ch, i) => {
+          lv[i] = Math.min(1, Math.max(.05, lv[i] * .5 + Math.random() * .6));
+          pk[i] = Math.max(lv[i], pk[i] - .06);
+          ch.firstChild.style.width = (lv[i] * 100).toFixed(0) + "%";
+          ch.lastChild.style.left = (pk[i] * 100).toFixed(0) + "%";
+        });
+      } else if (kind === "P") {                        // segmented ping-pong cursor
+        const n = 8 + Math.floor(Math.random() * 10);
+        d.className = "dd dd-seg";
+        d.innerHTML = "<i></i>".repeat(n);
+        let at = 0, dir = 1;
+        tick = () => { at += dir; if (at <= 0 || at >= n - 1) dir = -dir; [...d.children].forEach((l, i) => { l.style.opacity = Math.max(.12, 1 - Math.abs(i - at) * .35).toFixed(2); }); };
+      } else if (kind === "X") {                        // bit register flipping
+        const n = 8 + Math.floor(Math.random() * 12);
+        d.className = "dd dd-bits";
+        const bits = Array.from({ length: n }, () => Math.random() < .5);
+        tick = () => { for (let k = 0; k < 2; k++) { const i = Math.floor(Math.random() * n); bits[i] = !bits[i]; } d.textContent = bits.map((b) => b ? "1" : "0").join(""); };
+      } else if (kind === "K") {                        // tick ruler with a drifting needle
+        d.className = "dd dd-ruler";
+        d.innerHTML = "<span></span>";
+        let v = Math.random(), t = Math.random();
+        tick = () => { if (Math.random() < .2) t = Math.random(); v += (t - v) * .3; d.firstChild.style.left = (v * 100).toFixed(1) + "%"; };
+      } else {                                          // blinking lamps
         d.className = "dd dd-lamps";
-        d.innerHTML = "<i></i>".repeat(9);
+        d.innerHTML = "<i></i>".repeat(5 + Math.floor(Math.random() * 9));
         for (const l of d.children) { l.style.animationDuration = (.8 + Math.random() * 2.6).toFixed(2) + "s"; l.style.animationDelay = (-Math.random() * 3).toFixed(2) + "s"; }
       }
       tick();
@@ -315,6 +410,7 @@
     function block(rows, withDoodad = true) {
       const el = document.createElement("div");
       el.className = "readout";
+      el.style.width = (62 + Math.random() * 38).toFixed(0) + "%";
       const list = document.createElement("div");
       list.className = "rows";
       el.append(list);
@@ -322,7 +418,7 @@
       const dd = withDoodad ? doodad() : null;
       if (dd) el.append(dd.el);
       const draw = () => {
-        list.innerHTML = spec.map((r) => `<span class="r ${r.c}"><b>${r.k}</b>${r.v}${r.bar ? " " + cells(Math.round(r.f * 4), 4) : ""}</span>`).join("");
+        list.innerHTML = spec.map((r) => `<span class="r ${r.c}"><b>${jp(r.k)}</b>${r.v}${r.bar ? " " + cells(Math.round(r.f * 4), 4) : ""}</span>`).join("");
       };
       const tick = () => {
         for (const r of spec) {
@@ -335,13 +431,18 @@
       draw();
       return { el, tick };
     }
+    // A little tree listing: branch, label, dotted leader, value. Two
+    // thirds to full column width, three to six lines.
     function ticks() {
       const el = document.createElement("div");
       el.className = "tick";
-      const lines = Array.from({ length: 4 }, (_, i) => `${i % 2 ? "+--" : "|--"} ${word(2)}.${num(3)}`);
-      const draw = () => { el.textContent = lines.join("\n"); };
+      el.style.width = (66 + Math.random() * 34).toFixed(0) + "%";
+      const n = 3 + Math.floor(Math.random() * 4);
+      const mk = (i) => ({ b: i === n - 1 ? "`--" : i % 2 ? "+--" : "|--", k: `${word(2)}.${num(3)}`, v: Math.random() < .5 ? num(2) : word(1) + num(1) });
+      const lines = Array.from({ length: n }, (_, i) => mk(i));
+      const draw = () => { el.innerHTML = lines.map((l) => `<span class="tl">${l.b} ${jp(l.k)}<s></s>${jp(l.v)}</span>`).join(""); };
       const tick = () => {
-        if (Math.random() < .5) { const i = Math.floor(Math.random() * 4); lines[i] = `${i % 2 ? "+--" : "|--"} ${word(2)}.${num(3)}`; }
+        if (Math.random() < .5) { const i = Math.floor(Math.random() * n); lines[i] = mk(i); }
         draw();
       };
       draw();
@@ -392,7 +493,7 @@
           // At load, streams are already under way; after that every one
           // starts with its head at the inner edge.
           x: fresh ? Math.random() * (w + len * CELL) : 0,
-          color: tint(), g: Array.from({ length: len }, () => pick(G)), seed: Math.floor(Math.random() * 1e6),
+          color: tint(), g: Array.from({ length: len }, () => glyph()), seed: Math.floor(Math.random() * 1e6),
         };
       };
       const fixed = (r) => {
@@ -400,12 +501,14 @@
         const at = Math.floor(Math.random() * Math.max(1, w / CELL - len));
         return {
           fixed: true, y: r * CELL + 9, len, at, color: tint(), seed: Math.floor(Math.random() * 1e6),
-          g: Array.from({ length: len }, () => pick(G)),
+          g: Array.from({ length: len }, () => glyph()),
           flip: Array.from({ length: len }, () => .15 + Math.random() * 1.6),   // seconds between flips
           next: Array.from({ length: len }, () => Math.random() * 2),
         };
       };
-      const edgeFade = (d) => Math.min(1, Math.max(0, d / (CELL * 3)), Math.max(0, (w - d) / (CELL * 3)));
+      const LAT = `8px "Press Start 2P", monospace`, CJK = `bold 11px "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif`;
+      const put = (ch, x, y) => { const cjk = ch >= "\u0080"; ctx.font = cjk ? CJK : LAT; ctx.fillText(ch, x, y + (cjk ? 1 : 0)); };
+      const edgeFade = (d) => .45 + .55 * Math.min(1, Math.max(0, d / CELL), Math.max(0, (w - d) / CELL));
       const size = () => {
         const r = side.getBoundingClientRect();
         if (r.width === w && r.height === h) return;
@@ -422,17 +525,17 @@
         prev = s;
         if (lastCheck < 0 || s - lastCheck > 1) { measure(); lastCheck = s; }
         ctx.clearRect(0, 0, w, h);
-        ctx.font = `8px "Press Start 2P", monospace`;
+        
         rows.forEach((st, i) => {
           if (blocked[i]) return;
           if (!st) { if (Math.random() < .004) rows[i] = stream(i, false); return; }
           ctx.fillStyle = st.color;
           if (st.fixed) {
             for (let k = 0; k < st.len; k++) {
-              if (s > st.next[k]) { st.g[k] = pick(G); st.next[k] = s + st.flip[k] * (.6 + Math.random() * .8); }
+              if (s > st.next[k]) { st.g[k] = glyph(); st.next[k] = s + st.flip[k] * (.6 + Math.random() * .8); }
               const d = (st.at + k) * CELL;
               ctx.globalAlpha = (.35 + .5 * noise(k * .6, st.seed % 9973, s * .35)) * edgeFade(d + CELL / 2);
-              ctx.fillText(st.g[k], dir > 0 ? d : w - d - CELL, st.y);
+              put(st.g[k], dir > 0 ? d : w - d - CELL, st.y);
             }
             return;
           }
@@ -441,9 +544,9 @@
           for (let k = 0; k < st.len; k++) {
             const d = st.x - k * CELL;                  // head first, in the travel direction
             if (d < 0 || d > w) continue;               // not emitted yet, or gone past the edge
-            if (Math.random() < dt * .4) st.g[k] = pick(G);
+            if (Math.random() < dt * .4) st.g[k] = glyph();
             ctx.globalAlpha = (.4 + .6 * noise(k * .6, st.seed % 9973, s * .35)) * edgeFade(d);
-            ctx.fillText(st.g[k], dir > 0 ? d : w - d - CELL, st.y);
+            put(st.g[k], dir > 0 ? d : w - d - CELL, st.y);
           }
         });
         ctx.globalAlpha = 1;
@@ -452,14 +555,27 @@
 
     const parts = [];
     const steps = [];
-    // One instrument per ~300px of page, so the columns stay as busy all the way down.
-    const line = () => block(1, Math.random() < .5);
-    for (const [sel, layout] of [[".side-l", [() => block(4), line, ticks, () => block(3), line]], [".side-r", [() => block(3), line, () => block(5), ticks, line]]]) {
+    // The columns end at the footer's rule: nothing runs below it.
+    const foot = document.querySelector("footer");
+    const fit = () => document.querySelectorAll(".side").forEach((sd) => { sd.style.bottom = "auto"; sd.style.height = foot.offsetTop + "px"; });
+    fit();
+    addEventListener("resize", fit);
+    new ResizeObserver(fit).observe(document.querySelector("main"));
+    // One instrument per ~200px, a shuffled mix of readouts, slim one-liners and tree listings.
+    const line = () => block(1, Math.random() < .6);
+    const mix = () => { const q = Math.random(); return q < .4 ? block(2 + Math.floor(Math.random() * 4)) : q < .65 ? line() : ticks(); };
+    for (const sel of [".side-l", ".side-r"]) {
       const side = document.querySelector(sel);
       if (getComputedStyle(side).display === "none" && innerWidth < 600) continue;
       steps.push(field(side, sel === ".side-l" ? -1 : 1));
-      const count = Math.max(4, Math.round(side.getBoundingClientRect().height / 220));
-      for (let i = 0; i < count; i++) { const p = layout[i % layout.length](); side.append(p.el); parts.push(p); }
+      const count = Math.max(4, Math.round(side.getBoundingClientRect().height / 200));
+      let lastTick = false;
+      for (let i = 0; i < count; i++) {
+        let p = i === 0 ? block(3 + Math.floor(Math.random() * 2)) : mix();
+        if (lastTick && p.el.className === "tick") p = block(2 + Math.floor(Math.random() * 3));   // no two listings in a row
+        lastTick = p.el.className === "tick";
+        side.append(p.el); parts.push(p);
+      }
     }
     document.fonts.ready.then(() => {
       steps.forEach((s) => s(performance.now()));

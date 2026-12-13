@@ -53,12 +53,15 @@ export function mountWorld(root) {
   // Two buttons: play/pause, and a fast-forward that cycles 1x -> 4x -> 16x
   // and back, showing one, two or three triangles.
   const CYCLE = ["1", "4", "16"];
+  // Icons are drawn on a pixel grid (2 screen px a cell), like the readout's
+  // dot-matrix type; each key carries a small caption under its icon.
   const tri = (n) => {
     let d = "";
-    for (let k = 0; k < n; k++) d += `M${k * 8} 2v12l7-6z`;
-    return `<svg viewBox="0 0 ${n * 8 - 1} 16" style="height:18px;width:${(n * 8 - 1) * 18 / 16}px" aria-hidden="true"><path d="${d}"/></svg>`;
+    for (let k = 0; k < n; k++) for (let r = 0; r < 7; r++) d += `M${k * 5} ${r}h${4 - Math.abs(r - 3)}v1h-${4 - Math.abs(r - 3)}z`;
+    return `<svg viewBox="0 0 ${n * 5 - 1} 7" style="width:${(n * 5 - 1) * 2}px" aria-hidden="true"><path d="${d}"/></svg>`;
   };
-  const PAUSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>`;
+  const PAUSE = `<svg viewBox="0 0 7 7" style="width:14px" aria-hidden="true"><path d="M1 0h2v7H1zM4 0h2v7H4z"/></svg>`;
+  const cap = (t) => `<span class="cap">${t}</span>`;
   let resumeKey = speedKey === "pause" ? "1" : speedKey;
   const pauseBtn = buttons.find((b) => b.dataset.worldSpeed === "pause");
   const fastBtn = buttons.find((b) => b.dataset.worldSpeed === "cycle");
@@ -67,12 +70,12 @@ export function mountWorld(root) {
     speedKey = k;
     worker.postMessage({ type: "speed", stepsPerSec: visible ? SPEEDS[k] : 0 });
     if (fastBtn) {
-      fastBtn.innerHTML = tri(CYCLE.indexOf(resumeKey) + 1);
+      fastBtn.innerHTML = tri(CYCLE.indexOf(resumeKey) + 1) + cap(`${resumeKey}X`);
       fastBtn.setAttribute("aria-label", `Speed ${resumeKey}x, click for ${CYCLE[(CYCLE.indexOf(resumeKey) + 1) % CYCLE.length]}x`);
     }
     if (pauseBtn) {
       const paused = k === "pause";
-      pauseBtn.innerHTML = paused ? tri(1) : PAUSE;
+      pauseBtn.innerHTML = paused ? tri(1) + cap("PLAY") : PAUSE + cap("PAUSE");
       pauseBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
       pauseBtn.setAttribute("aria-pressed", String(paused));
     }
@@ -288,11 +291,24 @@ const bar = (f, n = 10) => {
   const k = Math.round(Math.max(0, Math.min(1, f)) * n);
   return `<i class="on">${"▮".repeat(k)}</i><i class="off">${"▮".repeat(n - k)}</i>`;
 };
-function readoutHTML(m) {
+// With no frame yet (m null) it draws the same rows, same widths, with the
+// values unlit and the bars dark; index.html ships that state.
+export function readoutHTML(m) {
+  const row = (k, v, b, c) => `<span class="r ${c}"><b>${k}</b>${v}${b ?? ""}</span>`;
+  if (!m) {
+    // Unlit "8"s, like the dark segments of a digital display: the same
+    // width as the live digits, so the box keeps its size when data comes.
+    const nil = (pre, t, post) => `<span>${pre}<em class="nil">${t}</em>${post}</span>`;
+    return row("AGE", nil("", "88888", " MYR"), "", "c1")
+      + row("SEA", nil("", "+8888", " M "), bar(0), "c2")
+      + row("LAND", nil("", "88.8", " % "), bar(0), "c3")
+      + row("ICE", nil("", "88.8", " % "), bar(0), "c4")
+      + row("PLATES", nil("", "88", ""), "", "c5")
+      + row("RIFT", nil("T-", "8888", " MYR"), "", "c6");
+  }
   const myr = Math.round(m.years / 1e6);
   const sea = Math.round(m.sea * 1000);
   const rift = m.riftAt == null ? "----" : pad(Math.max(0, m.step - m.riftAt), 4);
-  const row = (k, v, b, c) => `<span class="r ${c}"><b>${k}</b>${v}${b ?? ""}</span>`;
   return row("AGE", `${pad(myr, 5)} MYR`, "", "c1")
     + row("SEA", `${sea >= 0 ? "+" : "-"}${pad(Math.abs(sea), 4)} M `, bar(0.5 + m.sea * 2), "c2")
     + row("LAND", `${pad((m.landFrac * 100).toFixed(1), 4)} % `, bar(m.landFrac * 2), "c3")

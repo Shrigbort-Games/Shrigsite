@@ -270,14 +270,33 @@ vec3 spectrum(float t) {
        : t < 4.0 ? mix(s3, s4, t - 3.0) : mix(s4, s5, t - 4.0);
 }
 
+// The height field the land contours trace: the sim's height, lightly
+// blurred so the coarse grid's bilinear kinks round off, plus a gentle
+// large-scale wobble. Kept free of the crust-origin noise the terrain uses:
+// that jumps across plate boundaries and tangled the lines there.
+float contourH(vec3 d) {
+  vec3 t1 = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+  vec3 t2 = cross(d, t1);
+  float e = 0.9 / uN; // about half a sim cell, in radians
+  float h = simA(atlasUV(d)).r * 0.4
+          + (simA(atlasUV(normalize(d + t1 * e))).r + simA(atlasUV(normalize(d - t1 * e))).r
+           + simA(atlasUV(normalize(d + t2 * e))).r + simA(atlasUV(normalize(d - t2 * e))).r) * 0.15;
+  // Wobble in a few octaves, on the globe (steady across plate seams).
+  return h + (noise(d * 0.55 + 21.0) - 0.5) * 0.8 + (noise(d * 1.6 + 5.0) - 0.5) * 0.45
+           + (noise(d * 4.2 + 9.0) - 0.5) * 0.18;
+}
+
 // An isoline of v every spacing, about widthPx pixels wide, with a soft
 // halo so lines glow a little like phosphor.
 float isoLine(float v, float spacing, float widthPx) {
   float x = v / spacing;
   float fw = max(fwidth(x), 1e-5);
-  if (fw > 0.45) return 0.0; // lines closer than ~2 px: leave them out, not moire
+  // Lines closer than ~2-3 px fade out rather than moire; a gradual fade, as
+  // a hard cutoff chopped dense slopes into flickering dashes.
+  float keep = 1.0 - smoothstep(0.28, 0.5, fw);
+  if (keep <= 0.0) return 0.0;
   float d = abs(fract(x + 0.5) - 0.5) / fw;
-  return 1.0 - smoothstep(widthPx * 0.5, widthPx * 0.5 + 1.0, d) + 0.04 * exp(-d / 2.0);
+  return (1.0 - smoothstep(widthPx * 0.5, widthPx * 0.5 + 1.0, d) + 0.04 * exp(-d / 2.0)) * keep;
 }
 
 void main() {
@@ -427,17 +446,23 @@ void main() {
       vec3 hd = normalize(hp);
       float dayV = smoothstep(-0.12, 0.25, dot(hd, uSun));
       float vis = mix(0.2, 1.0, dayV);
-      // Contours follow the broad landform (the sim's height with the
-      // coastline roughening), not every hill and tree, so they read as a
-      // clean topographic map.
-      vec2 huv = atlasUV(hd);
-      vec3 ho = normalize(simC(huv).xyz + hd * 1e-4);
-      float hs = simA(huv).r + (noise(ho * 0.55) - 0.5) * 0.9 + (noise(ho * 1.6) - 0.5) * 0.45;
+      // Contours are a clean topographic map of the broad landform. Each
+      // block carries the map at its own top height (the ray met against a
+      // sphere through the top of the block it hit), so lines step with the
+      // terraces and the relief reads even looking straight down. Sampling
+      // the block faces directly smeared lines down every cliff side.
+      vec2 tg = sphere(ro, rd, length(hitC) + 0.5 * uVox);
+      vec3 gd = tg.x > 0.0 ? normalize(ro + rd * tg.x) : hd;
+      float hs = contourH(gd);
+      // Toward the limb the sphere and the blocks part ways (peaks stand
+      // past it, the ray grazes it), and the lines there broke into
+      // speckle and streaks: fade them out as the view turns edge-on.
+      float graze = tg.x > 0.0 ? smoothstep(0.12, 0.35, dot(gd, -rd)) : 0.0;
       // Sim heights: lowlands ~0.5, most ranges ~3, peaks past 4.
       float hn = clamp(hs / 4.4, 0.0, 1.0);
       vec3 lc = spectrum(0.4 + 0.6 * hn * hn * (3.0 - 2.0 * hn));
-      float iso = isoLine(hs, 0.25, 1.0);
-      float major = isoLine(hs, 1.0, 1.5);
+      float iso = isoLine(hs, 0.25, 1.25) * graze;
+      float major = isoLine(hs, 1.0, 1.75) * graze;
       // Block edges on the face the ray entered.
       vec3 fv = fract(hp / uVox), ev = min(fv, 1.0 - fv), an = abs(hitN);
       float eMin = an.x > 0.5 ? min(ev.y, ev.z) : an.y > 0.5 ? min(ev.x, ev.z) : min(ev.x, ev.y);
@@ -446,7 +471,16 @@ void main() {
       float top = abs(dot(hitN, hd));
       vec3 fill = vec3(0.02, 0.026, 0.034) * mix(0.55, 1.0, top) * (0.45 + 0.55 * dayV);
       if (uPlates > 0.5) fill += base * 0.07;
-      col = fill + (lc * max(iso * 0.27, major * 0.62) + vec3(0.25, 0.85, 1.0) * edge * 0.14) * vis;
+      // Where the lines fade (edge-on, or peaks standing past the sphere),
+      // tint the ground in its band colour so it never drops to a black void.
+      fill += lc * (1.0 - graze) * 0.16;
+      // Hillshade from the smoothed slope: sun-facing slopes lift, lee
+      // slopes sink, so ranges have form between the lines.
+      float rel = clamp((dot(sn, uSun) - dot(cu, uSun)) * 5.0, -1.0, 1.0);
+      // Lee slopes only dim a little; sunlit ones lift more.
+      fill = fill * (1.0 + (rel > 0.0 ? 0.7 : 0.3) * rel) + lc * 0.07 * max(rel, 0.0);
+      float lineK = 1.0 + (rel > 0.0 ? 0.2 : 0.1) * rel;
+      col = fill + (lc * max(iso * 0.27, major * 0.62) * lineK + vec3(0.25, 0.85, 1.0) * edge * 0.14) * vis;
     }
     surfP = hitC;
   } else if (tSea.x > 0.0) {
