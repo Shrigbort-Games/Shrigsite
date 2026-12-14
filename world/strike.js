@@ -33,8 +33,8 @@ const TW = 0.07;                       // trench half-width at the surface (shad
 const LASER_RATE = 0.4;                // how fast it digs where it lingers (radius per second)
 const LASER_MAX = 0.35;                // deepest it cuts
 const NP = 16;                         // trench path points (shaders.js pathPt: 3 texture rows of 6)
-const LASER_FROM = [2.4, 3.6, 1.2];    // view space: off screen, up and to the right
-const LASER_AT = ((v) => v.map((x) => x / Math.hypot(...v)))([0.1, 0.06, 1]); // view space: the spot on the planet it aims at
+const LASER_FROM = [0, -0.035, 2.85];  // view space: just in front of the camera, a touch low, like the bombs
+const LASER_AT = ((v) => v.map((x) => x / Math.hypot(...v)))([0.03, 0.02, 1]); // view space: the spot on the planet it aims at
 // Where the beam's line first meets the ground (view space): the trench is
 // cut there; past it the beam runs on into the rock, and the depth test
 // ends it wherever it really hits.

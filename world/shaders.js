@@ -690,7 +690,8 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
     if (t > 0.0 && t < tStop + 0.01) {
       float dist = length(ro + rd * t - q), px = t * pxA;
       float flick = 0.85 + 0.15 * sin(uClock * 60.0 + s * 40.0);
-      float wCore = max(px * 2.0, 0.011 * I), wSheath = max(px * 4.0, 0.035 * I);
+      float taper = mix(0.15, 1.0, s * s); // thin where it leaves us, full where it lands
+      float wCore = max(px * 2.0, 0.011 * I * taper), wSheath = max(px * 4.0, 0.035 * I * taper);
       float core = 1.0 - smoothstep(wCore * 0.5, wCore, dist);
       float sheath = exp(-dist / wSheath);
       c += (vec3(1.0, 0.97, 0.9) * core * 1.4 + vec3(1.0, 0.25, 0.08) * sheath * 0.9) * I * flick;
