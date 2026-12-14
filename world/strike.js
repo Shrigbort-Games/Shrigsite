@@ -29,9 +29,10 @@ const LAG = 0.12;                      // columns this far behind schedule catch
 // The orbital laser: fixed on screen, so the planet turns under it and it
 // cuts a trench.
 const LASER_T = 4;                     // seconds it fires
-const TW = 0.07;                       // trench half-width at the surface (shaders.js TRENCH_W)
-const LASER_RATE = 0.4;                // how fast it digs where it lingers (radius per second)
-const LASER_MAX = 0.35;                // deepest it cuts
+const TW = 0.12;                       // trench half-width at the surface (shaders.js TRENCH_W)
+const LASER_RATE = 1.1;                // how fast it digs where it lingers (radius per second)
+const LASER_MAX = 0.6;                 // deepest it cuts
+const STEP = 0.06;                     // path spacing (radians)
 const NP = 16;                         // trench path points (shaders.js pathPt: 3 texture rows of 6)
 const LASER_FROM = [0, -0.035, 2.85];  // view space: just in front of the camera, a touch low, like the bombs
 const LASER_AT = ((v) => v.map((x) => x / Math.hypot(...v)))([0.03, 0.02, 1]); // view space: the spot on the planet it aims at
@@ -42,7 +43,7 @@ const [LASER_HIT, LASER_END] = (() => {
   const F = LASER_FROM, v = LASER_AT.map((x, i) => x - F[i]), L = Math.hypot(...v), u = v.map((x) => x / L);
   const b = F[0] * u[0] + F[1] * u[1] + F[2] * u[2], cc = F[0] ** 2 + F[1] ** 2 + F[2] ** 2 - 1;
   const t = -b - Math.sqrt(Math.max(0, b * b - cc));
-  return [F.map((x, i) => x + u[i] * t), F.map((x, i) => x + u[i] * (t + 0.25))];
+  return [F.map((x, i) => x + u[i] * t), F.map((x, i) => x + u[i] * (t + 0.7))];
 })();
 
 const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
@@ -297,18 +298,24 @@ export function createStrike() {
       const d = nrm(mulT(R, LASER_HIT));
       if (I > 0.5) {
         let c = laser.c;
+        const last = c && c.path[c.path.length - 1];
+        const gap = last ? Math.acos(Math.min(1, dot(d, last.d))) : 0;
+        // A new trench when the path is full or the beam jumped (a fast
+        // drag): the old one is handed to its crew.
+        if (c && (gap > 0.25 || (c.path.length >= NP && gap > STEP))) { c.lasing = false; restart(c); c = laser.c = null; }
         if (!c) {
           const slot = freeSlot();
           c = laser.c = craters[slot] = {
-            trench: true, lasing: true, P: d, path: [{ d, depth: 0.04 }], fromDepth: 0.04, depth: 0.04, fillF: 0,
+            trench: true, lasing: true, P: d, path: [{ d, depth: 0.08 }], fromDepth: 0.08, depth: 0.08, fillF: 0,
             workers: [], squash: [0, 0, 0], seed: 0, hit: d,
           };
           for (let i = 0; i < PER; i++) c.workers.push({ pos: null, tgt: null, next: 0, speed: 3 + Math.random() * 3, delay: Math.random() * 0.8 });
           restart(c);
+        } else if (gap > STEP) {
+          c.path.push({ d, depth: Math.min(0.15, last.depth) });
         }
-        const last = c.path[c.path.length - 1];
-        if (c.path.length < NP && Math.acos(Math.min(1, dot(d, last.d))) > 0.03) c.path.push({ d, depth: 0.04 });
-        else last.depth = Math.min(LASER_MAX, last.depth + dt * LASER_RATE);
+        const tip = c.path[c.path.length - 1];
+        tip.depth = Math.min(LASER_MAX, tip.depth + dt * LASER_RATE);
         c.depth = c.fromDepth = Math.max(...c.path.map((q) => q.depth));
         c.P = nrm(c.path.reduce((acc, q) => add(acc, q.d), [0, 0, 0]));
         c.a = 0; // the repair waits until the beam is off

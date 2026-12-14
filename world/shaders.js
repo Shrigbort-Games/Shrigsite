@@ -43,7 +43,7 @@ uniform vec4 uLaserB;   // laser beam to (well into the rock: depth-tested), wid
 uniform vec4 uLaserC;   // where the beam meets the ground
 uniform sampler2D uScafH; // how high the crew has built the scaffold, per lattice column (24×24 per crater, NEAREST);
                           // rows 24-26: each trench's path, 6 points (direction xyz, depth) per row
-const float TRENCH_W = 0.07; // strike.js TW
+const float TRENCH_W = 0.12; // strike.js TW
 uniform float uPix;     // NDC units per pixel
 
 const float PI = 3.14159265;
@@ -691,7 +691,7 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
       float dist = length(ro + rd * t - q), px = t * pxA;
       float flick = 0.85 + 0.15 * sin(uClock * 60.0 + s * 40.0);
       float taper = mix(0.15, 1.0, s * s); // thin where it leaves us, full where it lands
-      float wCore = max(px * 2.0, 0.011 * I * taper), wSheath = max(px * 4.0, 0.035 * I * taper);
+      float wCore = max(px * 2.0, 0.022 * I * taper), wSheath = max(px * 6.0, 0.07 * I * taper);
       float core = 1.0 - smoothstep(wCore * 0.5, wCore, dist);
       float sheath = exp(-dist / wSheath);
       c += (vec3(1.0, 0.97, 0.9) * core * 1.4 + vec3(1.0, 0.25, 0.08) * sheath * 0.9) * I * flick;
@@ -700,7 +700,7 @@ vec3 fx(vec3 ro, vec3 rd, float tStop) {
     float tp = dot(P - ro, rd);
     if (tp > 0.0 && tp < tStop + 0.08) {
       float d = length(ro + rd * tp - P), px = tp * pxA;
-      float R = 0.045 + 0.012 * sin(uClock * 37.0);
+      float R = 0.08 + 0.02 * sin(uClock * 37.0);
       c += (vec3(1.0, 0.9, 0.7) * exp(-d / (R * 0.4)) + vec3(1.0, 0.4, 0.1) * exp(-d / R) * 0.8) * I;
       // Sparks: a crackle of bright points round the splash.
       vec3 v = (ro + rd * tp - P) * uInvRot;
